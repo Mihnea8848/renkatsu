@@ -10,11 +10,17 @@ The home page opens on the last project: its last scenes as cards with their own
 
 Every scene has a picture now. One that was never saved with one gets it as soon as the scene is open and complete, and a scene with nothing in it shows its ground.
 
-The window can be resized and maximized now, and what it shows grows with it. The column at the side folds to symbols, by itself in a small window, and tells when an update is ready or the Koikatsu folder is gone. The news have a page of their own, with every post in a list beside the one that is open. Katsumi or Renka greets you on the home page, in another pose each time; Preferences, General chooses which, or leaves it to chance.
+The window can be resized and maximized now, and what it shows grows with it. The column at the side folds to symbols, by itself in a small window, and tells when an update is ready or the Koikatsu folder is gone. Katsumi or Renka greets you on the home page, in another pose each time; Preferences, General chooses which, or leaves it to chance.
 
 Everything on it moves gently: the logo, the boxes and the mascot come in one after another, pages fade into each other, rows make room as the window is resized, and a click on the mascot makes her hop into another pose. While nothing moves the window draws nothing, so it costs no power to leave it open.
 
 Content is a page there as well: the packages in one table, to download, update, check or remove, and the Koikatsu folder under them.
+
+### Projects and News
+
+The Projects page lists every project beside the chosen one, which shows its picture and its last scenes. A click on a scene opens the project right there, and its settings are one button away. The News page has the newest post large over the earlier ones; an opened post stands beside the list, with a way back.
+
+The pictures of projects and scenes are saved at twice the size, so they stay sharp in a large window. The Learn page is there, but empty for now.
 
 ### Create a New Project
 

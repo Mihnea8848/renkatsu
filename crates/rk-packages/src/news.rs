@@ -236,19 +236,43 @@ impl Post {
     /// The day as the page shows it: "16 Nov", with the year when it is
     /// not `today`'s.
     pub fn day(&self, today: &str) -> String {
-        const MONTHS: [&str; 12] = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ];
-        let part = |range: std::ops::Range<usize>| self.date.get(range).and_then(|p| p.parse::<usize>().ok());
-        let (Some(year), Some(month), Some(day)) = (part(0..4), part(5..7), part(8..10)) else {
+        let Some((year, month, day)) = self.parts() else {
             return self.date.clone();
         };
-        let month = MONTHS[(month.max(1) - 1) % 12];
+        let month = &month[..3];
         if today.get(0..4) == self.date.get(0..4) {
             format!("{day} {month}")
         } else {
             format!("{day} {month} {year}")
         }
+    }
+
+    /// The day in full: "16 November 2026".
+    pub fn long_day(&self) -> String {
+        match self.parts() {
+            Some((year, month, day)) => format!("{day} {month} {year}"),
+            None => self.date.clone(),
+        }
+    }
+
+    fn parts(&self) -> Option<(usize, &'static str, usize)> {
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        let part = |range: std::ops::Range<usize>| self.date.get(range)?.parse::<usize>().ok();
+        let month = MONTHS[(part(5..7)?.max(1) - 1) % 12];
+        Some((part(0..4)?, month, part(8..10)?))
     }
 }
 
@@ -876,6 +900,7 @@ mod tests {
         };
         assert_eq!(post("2026-11-06").day("2026-11-19"), "6 Nov");
         assert_eq!(post("2025-12-31").day("2026-01-02"), "31 Dec 2025");
+        assert_eq!(post("2025-12-31").long_day(), "31 December 2025");
         assert_eq!(today(0), "1970-01-01");
         assert_eq!(today(951_782_400), "2000-02-29");
     }

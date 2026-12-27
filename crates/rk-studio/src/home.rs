@@ -6,6 +6,7 @@
 
 use crate::brand::{self, Art};
 use crate::landing::post_picture;
+use crate::pages::{GROUND, QUIET};
 use crate::project::{ScenePlace, SceneSummary};
 use crate::selector::{self, answer, line, mix, Act, Arrive, Entry, Sample, Selector, Tab};
 use crate::settings::Mascot;
@@ -16,14 +17,12 @@ use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind,
 use egui_phosphor::regular as icon;
 use rk_packages::news::Language;
 
-const GROUND: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
 const RULE: Color32 = Color32::from_rgb(0x2b, 0x2b, 0x2b);
-const QUIET: Color32 = Color32::from_rgb(0x98, 0x98, 0x98);
 pub(crate) const BLUE: Color32 = Color32::from_rgb(0x4f, 0x8f, 0xd0);
 const TITLE: f32 = 13.0;
 const SMALL: f32 = 11.5;
 
-const REPOSITORY: &str = "https://github.com/Mihnea8848/renkatsu";
+pub(crate) const REPOSITORY: &str = "https://github.com/Mihnea8848/renkatsu";
 const SUPPORT: &str = "https://ko-fi.com/mihnea8848";
 /// The two links, with the space around them.
 const LINKS: f32 = 98.0;
@@ -244,7 +243,7 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who
             let aside = Vec2::new(n as f32 * (wide + shares.gap), 0.0);
             Rect::from_min_size(first.min + aside, Vec2::new(wide, first.height()))
         });
-        let picture = sample.as_ref().map(|s| sample_picture(ui, sel, s));
+        let picture = sample.as_ref().map(|s| sample_picture(ui, sel, s, wide));
         let arrive = scenes(ui, k, cards, q, sel, &last, picture.flatten(), now, who);
         act = act.or(arrive.and_then(|arrive| match (root, &sample) {
             (Some(root), _) => Some(Act::Open(root.clone(), arrive)),
@@ -299,15 +298,15 @@ fn projects(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who
 
 /// The picture of the sample: its own, else the one Renkatsu has of its
 /// ready scene.
-fn sample_picture(ui: &Ui, sel: &mut Selector, sample: &Sample) -> Option<TextureHandle> {
+pub(crate) fn sample_picture(ui: &Ui, sel: &mut Selector, sample: &Sample, across: f32) -> Option<TextureHandle> {
     match sample.picture() {
-        Some(file) => sel.thumb(ui.ctx(), &file),
+        Some(file) => sel.thumb(ui.ctx(), &file, across),
         None => brand::texture(ui, Art::ReadyScene),
     }
 }
 
 /// Makes the sample, or shows where to get what it lacks.
-fn open_sample(sel: &mut Selector, sample: &Sample, arrive: Arrive) -> Option<Act> {
+pub(crate) fn open_sample(sel: &mut Selector, sample: &Sample, arrive: Arrive) -> Option<Act> {
     if sample.ready {
         return Some(Act::Sample(arrive));
     }
@@ -316,7 +315,7 @@ fn open_sample(sel: &mut Selector, sample: &Sample, arrive: Arrive) -> Option<Ac
 }
 
 fn sample_head(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, sample: &Sample) -> Option<Act> {
-    let picture = sample_picture(ui, sel, sample);
+    let picture = sample_picture(ui, sel, sample, 2.0 * ICON);
     let text = if sample.ready { "Open sample" } else { "Get content" };
     let clicked = head(ui, k, rect, picture, sample.name(), &sample.about, text);
     clicked.then(|| open_sample(sel, sample, Arrive::Last)).flatten()
@@ -332,7 +331,7 @@ fn last_project(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, entry: &E
     );
     selector::entry_menu(&resp, entry, &mut act);
     let picture = entry.icon.as_ref().or(entry.picture.as_ref());
-    let picture = picture.and_then(|file| sel.thumb(ui.ctx(), file));
+    let picture = picture.and_then(|file| sel.thumb(ui.ctx(), file, 2.0 * ICON));
     let mut about = selector::contents(entry.scenes, entry.characters);
     if entry.opened > 0 {
         let ago = selector::ago(now, entry.opened);
@@ -345,6 +344,8 @@ fn last_project(ui: &mut Ui, k: &Look, rect: Rect, sel: &mut Selector, entry: &E
 }
 
 const BUTTON: Vec2 = Vec2::new(108.0, 34.0);
+/// The square picture beside a project's name; a wide one shows its middle.
+const ICON: f32 = 42.0;
 
 /// The top of the box: a project's picture, its name, a line about it, and
 /// the button that opens it. Returns whether that was clicked.
@@ -359,7 +360,7 @@ fn head(
 ) -> bool {
     let y = rect.center().y;
     let button = Rect::from_min_size(Pos2::new(rect.right() - BUTTON.x, y - BUTTON.y / 2.0), BUTTON);
-    let picture = Rect::from_min_size(Pos2::new(rect.left(), y - 21.0), Vec2::splat(42.0));
+    let picture = Rect::from_min_size(Pos2::new(rect.left(), y - ICON / 2.0), Vec2::splat(ICON));
     match texture {
         Some(texture) => {
             let uv = selector::cover_uv(texture.size_vec2(), picture.size());
@@ -448,7 +449,10 @@ fn scenes(
         let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
         let arrive = match last.get(n) {
             Some(scene) => {
-                let own = scene.picture.as_ref().and_then(|file| sel.thumb(ui.ctx(), file));
+                let own = scene
+                    .picture
+                    .as_ref()
+                    .and_then(|file| sel.thumb(ui.ctx(), file, rect.width()));
                 scene_card(ui, k, rect, q, own.or(stand_in.clone()), scene, now, who, hover);
                 Some(Arrive::Scene(scene.file.clone()))
             }
@@ -457,7 +461,7 @@ fn scenes(
                 arrive
             }),
         };
-        outline(ui, k, rect, hover);
+        outline(ui, k, rect, 4.0, hover);
         if resp.clicked() {
             chosen = arrive;
         }
@@ -465,14 +469,14 @@ fn scenes(
     chosen
 }
 
-fn outline(ui: &Ui, k: &Look, rect: Rect, shown: f32) {
+pub(crate) fn outline(ui: &Ui, k: &Look, rect: Rect, round: f32, shown: f32) {
     let stroke = Stroke::new(2.0, k.t.select.gamma_multiply(shown));
-    ui.painter().rect_stroke(rect, 4.0, stroke, StrokeKind::Outside);
+    ui.painter().rect_stroke(rect, round, stroke, StrokeKind::Outside);
 }
 
 /// Darkens a card towards its bottom: `stops` are heights from 0 to 1
 /// with how dark it is there, from 0 to 1.
-fn darken(ui: &Ui, rect: Rect, gray: u8, stops: [(f32, f32); 3]) {
+pub(crate) fn darken(ui: &Ui, rect: Rect, round: CornerRadius, gray: u8, stops: [(f32, f32); 3]) {
     let id = egui::Id::new(("card shade", gray));
     let known = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
     let ramp = known.unwrap_or_else(|| {
@@ -491,7 +495,7 @@ fn darken(ui: &Ui, rect: Rect, gray: u8, stops: [(f32, f32); 3]) {
         made
     });
     ui.painter()
-        .add(RectShape::filled(rect, 4.0, Color32::WHITE).with_texture(ramp.id(), selector::WHOLE));
+        .add(RectShape::filled(rect, round, Color32::WHITE).with_texture(ramp.id(), selector::WHOLE));
 }
 
 /// How large the words and labels of a card `q` times its first size are:
@@ -525,7 +529,7 @@ fn scene_card(
             glyph(&p, k, at, icon::FILM_SLATE, 28.0 * q, k.t.text_dim);
         }
     }
-    darken(ui, rect, 0, [(0.42, 0.0), (0.68, 0.6), (1.0, 0.88)]);
+    darken(ui, rect, 4.into(), 0, [(0.42, 0.0), (0.68, 0.6), (1.0, 0.88)]);
 
     let (sign, color) = match scene.place {
         ScenePlace::Broken => (icon::WARNING, Color32::from_rgb(0xf0, 0xb4, 0x29)),
@@ -664,7 +668,7 @@ pub(crate) fn stamp(
 fn plain_card(ui: &Ui, k: &Look, rect: Rect, q: f32, card: &Plain, hover: f32) {
     stamp(ui, k, rect, 0.4, q, card.icon, &card.symbols, card.color, hover);
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    darken(ui, rect, 20, [(0.45, 0.0), (0.7, 0.55), (1.0, 0.9)]);
+    darken(ui, rect, 4.into(), 20, [(0.45, 0.0), (0.7, 0.55), (1.0, 0.9)]);
 
     let f = lettering(q);
     let z = (1.0 + (q - 1.0) * 0.7) * f;
@@ -845,7 +849,7 @@ fn newest(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who: 
         let (hover, _) = answer(ui, resp.id, resp.hovered(), false);
         let size = Vec2::new(wide, (wide * 0.57).round());
         let picture = Rect::from_min_size(Pos2::new(rect.left(), (rect.center().y - size.y / 2.0).round()), size);
-        post_picture(ui, k, post, picture, &mut sel.pictures);
+        post_picture(ui, k, post, picture, k.t.radius.into(), &mut sel.pictures);
         let left = picture.right() + 12.0;
         let format = egui::TextFormat {
             font_id: k.bold(TITLE),
@@ -876,8 +880,8 @@ fn newest(ui: &mut Ui, k: &Look, area: Rect, sel: &mut Selector, now: u64, who: 
     ui.set_clip_rect(clip);
     ui.set_opacity(full);
     if let Some(post) = opened {
-        sel.post = post;
         sel.show_tab(Tab::News);
+        sel.post = Some(post);
     }
 
     let mut act = None;

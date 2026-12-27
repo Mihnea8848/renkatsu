@@ -251,9 +251,9 @@ fn ground(ctx: &egui::Context) -> egui::TextureHandle {
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return texture;
     }
-    let size = crate::project::THUMBNAIL_SIZE;
+    let size = [640, 360];
     let pixels = crate::grid_pass::ground_picture(&crate::live::Live::studio_view(), size, [0.22, 0.22, 0.23, 1.0]);
-    let picture = egui::ColorImage::from_rgba_unmultiplied(size.map(|n| n as usize), &pixels);
+    let picture = egui::ColorImage::from_rgba_unmultiplied(size.map(|n: u32| n as usize), &pixels);
     let texture = ctx.load_texture("empty scene", picture, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
     texture

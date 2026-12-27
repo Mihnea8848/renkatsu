@@ -336,16 +336,22 @@ pub fn bar_divider(ui: &mut Ui, k: &Look) {
 pub fn search(ui: &mut Ui, k: &Look, text: &mut String, hint: &str, width: f32) -> Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, k.field()), Sense::hover());
     field_box(ui.painter(), k, rect, false, false);
+    search_text(ui, k, rect, k.radius(), text, hint)
+}
+
+/// What a search field holds, in its box `rect`, which lights up in use.
+pub fn search_text(ui: &mut Ui, k: &Look, rect: Rect, round: f32, text: &mut String, hint: &str) -> Response {
+    let pad = (rect.height() - 24.0).max(0.0) / 2.0;
     glyph(
         ui.painter(),
         k,
-        Pos2::new(rect.left() + 13.0, rect.center().y),
+        Pos2::new(rect.left() + 13.0 + pad, rect.center().y),
         icon::MAGNIFYING_GLASS,
-        13.0,
+        13.0 + pad / 2.0,
         k.t.text_dim,
     );
     let inner = Rect::from_min_max(
-        Pos2::new(rect.left() + 24.0, rect.top()),
+        Pos2::new(rect.left() + 24.0 + 2.0 * pad, rect.top()),
         Pos2::new(rect.right() - 6.0, rect.bottom()),
     );
     let mut child = ui.new_child(
@@ -363,7 +369,7 @@ pub fn search(ui: &mut Ui, k: &Look, text: &mut String, hint: &str, width: f32) 
     if resp.has_focus() || resp.hovered() {
         let color = if resp.has_focus() { k.t.select } else { k.t.hover };
         ui.painter()
-            .rect_stroke(rect, k.radius(), Stroke::new(1.0, color), StrokeKind::Inside);
+            .rect_stroke(rect, round, Stroke::new(1.0, color), StrokeKind::Inside);
     }
     resp
 }

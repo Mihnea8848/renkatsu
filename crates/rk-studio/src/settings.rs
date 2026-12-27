@@ -163,17 +163,6 @@ impl Simulation {
     }
 }
 
-/// How the project selector lays out the recent projects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProjectView {
-    /// Tiles with large pictures.
-    #[default]
-    Grid,
-    /// Rows with the details in columns.
-    List,
-}
-
 /// How many projects the list of recent ones keeps.
 const RECENT: usize = 10;
 
@@ -236,8 +225,6 @@ pub struct Settings {
     pub frame_rate: FrameRate,
     /// Start on the project selector rather than in the last project.
     pub show_project_selector: bool,
-    /// The view of the recent projects the selector was left in.
-    pub project_view: ProjectView,
     /// The projects opened last, the latest first.
     pub recent_projects: Vec<Recent>,
     /// Ask GitHub at start whether a newer Renkatsu is out.
@@ -305,7 +292,6 @@ impl Default for Settings {
         Settings {
             frame_rate: FrameRate::default(),
             show_project_selector: true,
-            project_view: ProjectView::default(),
             recent_projects: Vec::new(),
             check_updates: true,
             show_news: true,
@@ -459,7 +445,6 @@ mod tests {
         let mut s = Settings {
             frame_rate: FrameRate::PowerSaving,
             show_project_selector: false,
-            project_view: ProjectView::List,
             recent_projects: Vec::new(),
             news_seen: "2026-12-23 Stories play as games".to_owned(),
             side_folded: true,
@@ -492,9 +477,7 @@ mod tests {
         let text = toml::to_string(&s).unwrap();
         assert!(text.contains("power-saving"), "{text}");
         assert!(text.contains("show_project_selector = false"), "{text}");
-        assert!(text.contains("project_view = \"list\""), "{text}");
         // The selector starts on the tiles until the user chooses the list.
-        assert_eq!(Settings::default().project_view, ProjectView::Grid);
         assert!(text.contains("opened = 1700000000"), "{text}");
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
         assert_eq!(toml::from_str::<Settings>("").unwrap(), Settings::default());

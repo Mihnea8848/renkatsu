@@ -316,7 +316,7 @@ pub const COVER: &str = "Cover.png";
 /// of its own, apart from the user's renders.
 pub const THUMBNAIL: &str = ".renkatsu/thumbnail.png";
 /// The size of that picture, in pixels.
-pub const THUMBNAIL_SIZE: [u32; 2] = [640, 360];
+pub const THUMBNAIL_SIZE: [u32; 2] = [1280, 720];
 
 /// A picture the user chooses for a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
