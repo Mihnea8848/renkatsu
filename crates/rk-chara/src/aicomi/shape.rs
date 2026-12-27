@@ -190,6 +190,8 @@ pub fn common(body: &[f32]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{Scene, Trs};
+    use glam::Vec3;
 
     #[test]
     fn the_rule_files_parse() {
@@ -232,5 +234,36 @@ mod tests {
         set.set(0, 0.5);
         let s = set.source(name).unwrap();
         assert!((s[6] - 0.92).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_source_without_keys_reads_zero() {
+        let rows = vec![(
+            3,
+            "cf_a_hit_bust_size2".to_string(),
+            [false, false, false, false, false, false, true, true, true],
+        )];
+        let mut set = ShapeSet::from_rows(KeyTable::from_map(HashMap::new()), rows);
+        set.set(3, 0.5);
+        assert_eq!(set.source("cf_a_hit_bust_size2"), Some([0.0; 9]));
+    }
+
+    #[test]
+    fn the_face_does_not_take_the_bodys_stretch() {
+        for rules in [crate::shape::HEAD_RULES, HEAD_RULES] {
+            let mut scene = Scene::default();
+            let body = Trs {
+                scale: Vec3::new(1.2, 1.1, 0.9),
+                ..Default::default()
+            };
+            let head = scene.add_node("cf_s_head", None, body);
+            let face = scene.add_node("cf_J_FaceBase", Some(head), Trs::default());
+            let set = ShapeSet::from_rows(KeyTable::from_map(HashMap::new()), Vec::new());
+            set.apply(&mut scene, head, &Rules::parse(rules).unwrap(), None);
+            let (world, _) = scene.world();
+            for axis in [world[face].x_axis, world[face].y_axis, world[face].z_axis] {
+                assert!((axis.length() - 1.1).abs() < 1e-5);
+            }
+        }
     }
 }

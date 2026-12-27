@@ -125,6 +125,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
     let body = loader.load_prefab(&mut scene, ab, data, None, Some(top), Part::Body)?;
     assign_weights(&mut scene, &body, &bones, "cf_j_root", hips);
 
+    let mut head_keys = None;
     // Head: its prefab carries the bone layout of its face type.
     let head_id = card.face_int("headId").unwrap_or(0) as i32;
     match install
@@ -156,19 +157,7 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
             }
             scene.set_parent(head.root, Some(head_bone.root));
             assign_weights(&mut scene, &head, &head_bones, "cf_j_FaceRoot", hips);
-            if opts.sliders {
-                let keys = row.get(key::SHAPE_ANIME).unwrap_or("cf_anmShapeHead_00");
-                match shape::load(install, keys, true) {
-                    Ok(mut set) => {
-                        for (i, v) in card.face_shape().iter().enumerate() {
-                            set.set(i, *v);
-                        }
-                        set.apply_own(&mut scene, &head_bones);
-                        set.apply_named(&mut scene, &head_bones, &shape::head_rules(), None);
-                    }
-                    Err(e) => loader.warn(format!("face sliders: {e:#}")),
-                }
-            }
+            head_keys = Some(row.get(key::SHAPE_ANIME).unwrap_or("cf_anmShapeHead_00").to_string());
         }
         None => loader.warn(format!("head {head_id} is not in the lists")),
     }
@@ -185,6 +174,22 @@ pub fn build(install: &Install, card: &AicomiCard, opts: &Options) -> Result<Cha
                 set.apply_named(&mut scene, &bones, &shape::body_rules(), None);
             }
             Err(e) => loader.warn(format!("body sliders: {e:#}")),
+        }
+        // The face after the body, whose stretch its base undoes.
+        if let Some(keys) = head_keys {
+            match shape::load(install, &keys, true) {
+                Ok(mut set) => {
+                    for (i, v) in card.face_shape().iter().enumerate() {
+                        set.set(i, *v);
+                    }
+                    set.apply_named(&mut scene, &head_bones, &shape::head_rules(), None);
+                    // As `HumanFace.UpdateShapeFace` does after them.
+                    if let (Some(&base), Some(&hit)) = (head_bones.get("cf_J_FaceBase"), bones.get("cf_hit_head")) {
+                        scene.nodes[hit].local.scale = scene.nodes[base].local.scale;
+                    }
+                }
+                Err(e) => loader.warn(format!("face sliders: {e:#}")),
+            }
         }
     }
 
