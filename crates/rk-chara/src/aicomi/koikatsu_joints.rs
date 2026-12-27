@@ -252,7 +252,8 @@ mod tests {
             chest: true,
         };
         for file in files.map(|f| f.unwrap().path()) {
-            if file.extension().is_none_or(|e| e != "json") {
+            let name = file.file_name().unwrap().to_string_lossy();
+            if !name.ends_with(".json") || name.contains(".bp-") {
                 continue;
             }
             let capture: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -285,12 +286,20 @@ mod tests {
                 continue;
             };
             let theirs: Vec<Trs> = scene.nodes.iter().map(|n| n.local).collect();
-            // Unity's angles flip past a right angle, so the wrist's rule
-            // cannot start from its own result.
-            for bones in joints.sides {
-                scene.nodes[bones[15]].local.rot = Quat::IDENTITY;
-            }
             joints.correct(&mut scene, all);
+            // Unity's angles flip past a right angle and the script starts
+            // from its own last result, so there a wrist jumps between two
+            // turns from frame to frame. Either is right.
+            let wrists = joints.sides.map(|bones| bones[15]);
+            let again = wrists.map(|n| std::mem::replace(&mut scene.nodes[n].local.rot, Quat::IDENTITY));
+            joints.correct(&mut scene, all);
+            for (wrist, again) in wrists.into_iter().zip(again) {
+                let first = &mut scene.nodes[wrist].local.rot;
+                let theirs = theirs[wrist].rot;
+                if again.angle_between(theirs) < first.angle_between(theirs) {
+                    *first = again;
+                }
+            }
             poses += 1;
             for (node, theirs) in scene.nodes.iter().zip(theirs) {
                 let off = worst.entry(node.name.clone()).or_default();

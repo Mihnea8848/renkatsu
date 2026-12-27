@@ -171,8 +171,8 @@ impl Joints {
             turn(t, Some(0.45 * (bend + 1.0)), None, Some(0.25 * thigh.z));
             t.pos.x = out * (0.0002 * thigh.z - 0.053);
             t.pos.y = -0.03 - 0.0001 * (lean + bend);
-            // The script takes the lean the other way past 80 degrees, which
-            // makes the buttock jump.
+            // Past 80 degrees the script takes the lean the other way.
+            let lean = if bend < -80.0 { -lean } else { lean };
             t.pos.z = -0.01 + 0.0001 * (lean - bend) - 0.0003 * (bend + 80.0).min(0.0);
         }
 

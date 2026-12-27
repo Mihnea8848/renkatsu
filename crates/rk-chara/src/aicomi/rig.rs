@@ -1000,7 +1000,9 @@ mod tests {
         };
         let card = install.card("ill_Default_Female").unwrap();
         let mut chara = crate::aicomi::build(&install, &card, &Default::default()).unwrap();
-        let helpers = chara.helpers.clone().expect("the helper bones");
+        let Some(Driven::Aicomi(helpers)) = chara.helpers.clone() else {
+            panic!("no helper bones");
+        };
         let skeleton = Skeleton::of_any(&chara.scene, chara.animator);
         for state in ["f_pose_00_01", "f_pose_00_02"] {
             let Ok(motion) = crate::motion::load(
@@ -1017,7 +1019,7 @@ mod tests {
             assert!(!bound.needs_helpers(), "{state} is AiComi's own");
             bound.apply(&mut chara.scene, 0.0);
             let theirs: Vec<Trs> = chara.scene.nodes.iter().map(|n| n.local).collect();
-            helpers.drive(&mut chara.scene, true, Limbs::NONE);
+            helpers.drive(&mut chara.scene);
             for i in 0..8 {
                 let node = chara.scene.find(chara.animator, &format!("cf_d_sk_{i:02}_01")).unwrap();
                 let off = chara.scene.nodes[node].local.rot.angle_between(theirs[node].rot);
