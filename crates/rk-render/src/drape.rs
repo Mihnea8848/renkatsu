@@ -45,6 +45,9 @@ struct Sub {
     calm: f32,
     /// Three numbers of their own: a vector would start on 16 bytes.
     along: [f32; 3],
+    room: f32,
+    /// Up to whole rows of 16 bytes, as a uniform is.
+    rest: [u32; 3],
 }
 
 const ARMS: u32 = 1;
@@ -408,6 +411,8 @@ impl Gpu {
             lift: frame.lift,
             calm: 1.0 - (-material.calm * h).exp(),
             along: (frame.along * h).to_array(),
+            room: frame.room,
+            rest: [0; 3],
         };
         let mut bytes = vec![0u8; (subs as u64 * SUB_STRIDE) as usize];
         for s in 0..subs {
@@ -686,6 +691,17 @@ mod tests {
             p.over = 0.004;
         }
         compare(&device, &queue, &setup, &frames);
+        // The limb open at its lower end as hips are, with cloth below it,
+        // and that end closed more and more.
+        let (mut setup, mut frames) = scene();
+        let limb = &mut setup.shells[0];
+        std::mem::swap(&mut limb.a, &mut limb.b);
+        limb.a.y = -0.15;
+        limb.caps = [false, false];
+        for (k, f) in frames.iter_mut().enumerate() {
+            f.room = k as f32 / 29.0;
+        }
+        compare(&device, &queue, &setup, &frames);
     }
 
     /// Runs the frames on the GPU and on its twin, each from where the
@@ -713,25 +729,33 @@ mod tests {
             // compared is one frame's work and not which way such a
             // point went thirty frames ago. A contact on the edge of
             // counting falls either way too: where the two are further
-            // apart than rounding, the twin is as far from itself when
-            // its points begin the frame a micrometre or less aside.
+            // apart than rounding, the twin gets to where the GPU did when
+            // its points begin the frame a micrometre or less aside, each
+            // its own way: moved together they tip no contact of the cloth
+            // with itself.
             if far > 1e-5 {
-                let edge = [1e-7f32, 1e-6, -1e-6]
-                    .iter()
-                    .map(|aside| {
+                let nearest = (1..60)
+                    .map(|n| {
                         let mut other = began.clone();
-                        for (p, _) in other.pos.iter_mut().zip(&setup.points).filter(|(_, s)| !s.fixed) {
-                            p.x += aside;
+                        for (i, p) in other
+                            .pos
+                            .iter_mut()
+                            .enumerate()
+                            .filter(|(i, _)| !setup.points[*i].fixed)
+                        {
+                            let turn = (i * n) as f32;
+                            *p += Vec3::new(turn.sin(), (1.3 * turn).sin(), (1.7 * turn).sin()) * 1e-6;
                         }
                         run(setup, &mut other, frame);
-                        let far = other.pos.iter().zip(&state.pos).map(|(a, b)| (*a - *b).length());
+                        let far = other
+                            .pos
+                            .iter()
+                            .zip(&places)
+                            .map(|(a, b)| (*a - Vec3::new(b[0], b[1], b[2])).length());
                         far.fold(0.0f32, f32::max)
                     })
-                    .fold(0.0f32, f32::max);
-                assert!(
-                    far < 2.0 * edge,
-                    "frame {k}: {far} m apart, the twin from itself {edge}"
-                );
+                    .fold(f32::MAX, f32::min);
+                assert!(nearest < 1e-5, "frame {k}: {far} m apart, {nearest} at the nearest");
             }
             assert_eq!(speeds.len(), state.vel.len());
             let places: Vec<[f32; 4]> = state
