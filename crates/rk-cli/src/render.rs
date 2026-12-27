@@ -477,9 +477,11 @@ pub fn render(a: Args) -> Result<()> {
             }
             Some((motion, bound))
         }
-        None if bends.is_empty() => None,
+        None if !crate::aicomi::is_card(a.card) => {
+            anyhow::ensure!(bends.is_empty(), "--bend needs an animation, from --pose");
+            None
+        }
         None => {
-            anyhow::ensure!(crate::aicomi::is_card(a.card), "--bend needs an animation, from --pose");
             let install = crate::aicomi::open()?;
             let male = install.card(&a.card.to_string_lossy())?.sex() == 0;
             let motion = crate::aicomi::standing(&install, male, &chara)?;
