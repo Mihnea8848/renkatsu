@@ -72,6 +72,7 @@ pub mod skin_layout;
 pub mod slider_unlocker;
 pub mod sole;
 pub mod sound_cues;
+pub mod speech;
 pub mod stand_in;
 pub mod stiletto;
 pub mod studio_sounds;
