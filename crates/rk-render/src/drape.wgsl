@@ -40,6 +40,8 @@ struct Sub {
     along_x: f32,
     along_y: f32,
     along_z: f32,
+    // How much of the opening under the hips is closed.
+    room: f32,
 }
 
 struct Point {
@@ -126,6 +128,7 @@ const TAU: f32 = 6.2831855;
 const GRAVITY: f32 = 9.81;
 const FASTEST: f32 = 4.0;
 const LEAVE: f32 = 0.3;
+const RIM: f32 = 0.01;
 const PART_OWN: f32 = 0.1;
 const STAND_OFF: f32 = 0.008;
 const BENT: vec2<f32> = vec2<f32>(0.005, 0.015);
@@ -346,6 +349,26 @@ fn on_shell(k: u32, l: vec3<f32>) -> OnShell {
     }
     o.ok = true;
     return o;
+}
+
+// As `under` of the twin: how far `l` is under the plane that closes the
+// opening under the hips, below zero where that is not for it.
+fn under(k: u32, l: vec3<f32>, deep: f32, reach: f32) -> f32 {
+    let caps = u32(shell_num(k, 2u));
+    if (caps & 5u) != 0u || sub.room <= 0.0 {
+        return -1.0;
+    }
+    let a = shell_vec(k, 0u);
+    let axis = shell_vec(k, 1u) - a;
+    let len = max(length(axis), 1e-6);
+    let t = dot(l - a, axis) / (len * len);
+    let low = (1.0 - sub.room - t) * len;
+    if low < 0.0 || low >= reach {
+        return -1.0;
+    }
+    let off = l - a - axis * t;
+    let skin = radius(k, t, atan2(dot(off, shell_vec(k, 3u)), dot(off, shell_vec(k, 2u))));
+    return select(-1.0, low, skin - length(off) > max(t * len, 0.0) + deep);
 }
 
 // The pose slot of the lid, the shell behind the others.
@@ -760,6 +783,22 @@ fn cs_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         let fin = poses[pose_at(1u, k)].m;
         let scale = length(fin[0].xyz);
         let l = point_of(start.inv, x0);
+        let low = under(k, l, (p.allow + RIM) / scale, (p.gap + NEAR) / scale);
+        if low >= 0.0 {
+            let a = shell_vec(k, 0u);
+            let b = shell_vec(k, 1u);
+            var plane: Plane;
+            plane.n = normalize_or_zero(vector_of(fin, a - b));
+            plane.d = dot(point_of(fin, mix(b, a, sub.room)), plane.n) + p.gap
+                - max(p.gap - low * scale - LEAVE * h, 0.0);
+            plane.moved = point_of(fin, l) - x0;
+            plane.pushed = 0.0;
+            held[bodies] = plane;
+            bodies += 1u;
+            if bodies == BODY_PLANES {
+                continue;
+            }
+        }
         let o = on_shell(k, l);
         if !o.ok {
             continue;

@@ -236,7 +236,7 @@ impl WorldShell {
 
 /// Where the ray from `o` along the unit `d` meets the triangle, as the
 /// distance along it (Moeller and Trumbore), either face.
-fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+pub(super) fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     let (e1, e2) = (b - a, c - a);
     let h = d.cross(e2);
     let det = e1.dot(h);
