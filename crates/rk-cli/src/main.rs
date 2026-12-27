@@ -228,6 +228,10 @@ enum Cmd {
         /// Where in the animation, in passes: 0 the start, 0.5 half way.
         #[arg(long, default_value_t = 0.0)]
         time: f32,
+        /// Turn a bone by hand on top of the animation, in degrees:
+        /// `cf_j_leg01_L=90,0,0`. May be given again for more bones.
+        #[arg(long, allow_hyphen_values = true)]
+        bend: Vec<String>,
         /// Play the animation on for this many frames of 1/60 s from
         /// there, the physics moving with it, before the picture. Without
         /// an animation only the physics moves on.
@@ -1086,6 +1090,7 @@ fn main() -> Result<()> {
             dry_clothes,
             pose,
             time,
+            bend,
             play,
             every,
             then,
@@ -1138,6 +1143,7 @@ fn main() -> Result<()> {
             dry_clothes,
             pose: pose.as_deref(),
             time,
+            bend: &bend,
             play,
             every,
             then: then.as_deref(),

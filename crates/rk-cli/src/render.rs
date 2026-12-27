@@ -62,6 +62,8 @@ pub struct Args<'a> {
     pub pose: Option<&'a str>,
     /// Where in the animation, in passes.
     pub time: f32,
+    /// Bones turned by hand on top of it, as `name=x,y,z` in degrees.
+    pub bend: &'a [String],
     /// Frames of 1/60 s the animation plays on for before the picture,
     /// and how often a picture is saved on the way (0 for never).
     pub play: u32,
@@ -381,6 +383,18 @@ fn character(game: &Game, a: &Args) -> Result<(rk_chara::Character, String)> {
     Ok((rk_chara::build(game, &card, &options)?, card.full_name()))
 }
 
+/// A bone turned by hand, from `name=x,y,z`.
+fn bend(spec: &str, chara: &rk_chara::Character) -> Result<(usize, rk_chara::pose::BoneEdit)> {
+    let (name, turn) = spec.split_once('=').context("--bend takes name=x,y,z")?;
+    let [x, y, z] = point(turn)?.map(f32::to_radians);
+    let node = chara.scene.find(chara.animator, name);
+    let edit = rk_chara::pose::BoneEdit {
+        rot: glam::Quat::from_euler(glam::EulerRot::YXZ, y, x, z),
+        ..Default::default()
+    };
+    Ok((node.with_context(|| format!("no bone {name}"))?, edit))
+}
+
 /// The same as the studio makes one: in the outfits of another card or
 /// file, or from a character file.
 fn dressed(game: &Game, a: &Args) -> Result<(rk_chara::Character, String)> {
@@ -448,6 +462,11 @@ pub fn render(a: Args) -> Result<()> {
     }
     a.wet(&mut chara)?;
     let read = |spec: &str, chara: &rk_chara::Character| listed(&game, spec, chara);
+    let bends = a
+        .bend
+        .iter()
+        .map(|spec| bend(spec, &chara))
+        .collect::<Result<Vec<_>>>()?;
     // What plays on after the picture's first pose, and from where.
     let mut playing = None;
     if let Some(spec) = a.pose {
@@ -461,10 +480,10 @@ pub fn render(a: Args) -> Result<()> {
         if !a.no_physics {
             let settle = rk_chara::physics::SETTLE_FRAMES;
             chara.settle_pose(settle, rk_chara::physics::FRAME_TIME, |c| {
-                c.animate(&bound, phase, &states)
+                c.pose_frame(Some((&bound, phase)), &bends, None, &states)
             });
         } else {
-            chara.animate(&bound, phase, &states);
+            chara.pose_frame(Some((&bound, phase)), &bends, None, &states);
         }
         chara.settle_strands(&states);
         playing = Some((motion, bound, a.time));
@@ -552,7 +571,7 @@ pub fn render(a: Args) -> Result<()> {
             if let Some((motion, bound, time)) = &mut playing {
                 *time += dt / motion.duration().max(1e-6);
                 let phase = motion.phase(*time, false);
-                chara.animate(bound, phase, &states);
+                chara.pose_frame(Some((bound, phase)), &bends, None, &states);
             }
             if !a.no_physics {
                 chara.end_physics(&states, dt);
