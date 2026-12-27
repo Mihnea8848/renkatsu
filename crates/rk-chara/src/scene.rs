@@ -613,19 +613,24 @@ impl Scene {
 
     /// World matrix of every node, and whether it is active in the hierarchy.
     pub fn world(&self) -> (Vec<Mat4>, Vec<bool>) {
-        let mut mats = vec![Mat4::IDENTITY; self.nodes.len()];
-        let mut active = vec![false; self.nodes.len()];
-        let mut stack: Vec<usize> = (0..self.nodes.len())
-            .filter(|&i| self.nodes[i].parent.is_none())
-            .collect();
-        while let Some(i) = stack.pop() {
-            let n = &self.nodes[i];
-            let (pm, pa) = n.parent.map(|p| (mats[p], active[p])).unwrap_or((Mat4::IDENTITY, true));
-            mats[i] = pm * n.local.matrix();
-            active[i] = pa && n.active;
-            stack.extend(n.children.iter().copied());
+        let mut mats: Vec<Mat4> = Vec::with_capacity(self.nodes.len());
+        let mut active: Vec<bool> = Vec::with_capacity(self.nodes.len());
+        for (i, n) in self.nodes.iter().enumerate() {
+            let (pm, pa) = match n.parent {
+                None => (Mat4::IDENTITY, true),
+                Some(p) if p < i => (mats[p], active[p]),
+                // Hung under a node that was made after it.
+                Some(p) => (self.world_of(p), self.active_of(p)),
+            };
+            mats.push(pm * n.local.matrix());
+            active.push(pa && n.active);
         }
         (mats, active)
+    }
+
+    /// Whether a node and all it hangs under are active.
+    fn active_of(&self, node: usize) -> bool {
+        std::iter::successors(Some(node), |&i| self.nodes[i].parent).all(|i| self.nodes[i].active)
     }
 
     /// World matrix of one node, the same as `world()` gives for it but
@@ -934,7 +939,18 @@ mod world_tests {
     #[test]
     fn one_node_is_where_the_whole_world_puts_it() {
         // A root with two branches, turned, moved and scaled at each step.
-        let parents = [None, Some(0), Some(1), Some(2), Some(1), Some(4), None, Some(6)];
+        // The fourth hangs under a node made after it, as after `set_parent`.
+        let parents = [
+            None,
+            Some(0),
+            Some(1),
+            Some(5),
+            Some(1),
+            Some(4),
+            None,
+            Some(6),
+            Some(3),
+        ];
         let mut scene = Scene::default();
         for (i, parent) in parents.iter().enumerate() {
             let f = i as f32;
@@ -947,7 +963,7 @@ mod world_tests {
                     rot: Quat::from_euler(glam::EulerRot::YXZ, 0.4 * f, -0.3 + 0.1 * f, 0.05 * f),
                     scale: Vec3::splat(1.0 + 0.03 * f),
                 },
-                active: true,
+                active: i != 4,
             });
         }
         for (i, parent) in parents.iter().enumerate() {
@@ -955,9 +971,10 @@ mod world_tests {
                 scene.nodes[*p].children.push(i);
             }
         }
-        let (all, _) = scene.world();
+        let (all, active) = scene.world();
         for (i, m) in all.iter().enumerate() {
             assert_eq!(scene.world_of(i).to_cols_array(), m.to_cols_array(), "node {i}");
         }
+        assert_eq!(active, [true, true, true, false, false, false, true, true, false]);
     }
 }

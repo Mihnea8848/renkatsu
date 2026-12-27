@@ -78,6 +78,8 @@ The pictures in the Characters list show them in their own colours. In the windo
 
 The mods an AiComi card uses (`.stp` files) are copied into the project with the card, as zipmods are for Koikatsu ones. The import names them with their size and asks first, and the project then opens the same on a computer without AiComi.
 
+The width and height of the brows, the gradient in the eyes, the shine of the hair and the detail of face and body skin come from the card.
+
 Mod items made with the shaders of an earlier game, which AiComi still draws, show in their own colours instead of white.
 
 AiComi's outfit files can be imported and put on, whole or piece by piece, and their mods come along. They hold a hairstyle and makeup too; the character keeps its own unless Hair or Makeup is ticked in the outfit's menu. The cards of another body are greyed out while Body and face only is ticked.

@@ -23,6 +23,8 @@ use std::sync::Arc;
 /// `ChaListDefine.KeyType` of the texture each list names.
 mod tex_key {
     pub const CHEEK: i32 = 2;
+    pub const EYE_GRADATION_AB: i32 = 5;
+    pub const EYE_GRADATION: i32 = 6;
     pub const EYEBROW: i32 = 11;
     pub const EYE_HI_UP: i32 = 14;
     pub const EYELINE_DOWN: i32 = 15;
@@ -32,10 +34,12 @@ mod tex_key {
     pub const EYESHADOW: i32 = 21;
     pub const EYE: i32 = 23;
     pub const EYE_WHITE: i32 = 24;
+    pub const DETAIL: i32 = 28;
     pub const LIPLINE: i32 = 29;
     pub const LIP: i32 = 30;
     pub const MOLE: i32 = 41;
     pub const NIP: i32 = 43;
+    pub const DETAIL_NORMAL: i32 = 45;
     pub const NOSE: i32 = 46;
     pub const ID: i32 = 26;
     pub const OVER_TOP_MASK: i32 = 48;
@@ -61,6 +65,7 @@ mod cat {
     pub const BODY_PAINT_LAYOUT: i32 = 3;
     pub const FACE_PAINT_LAYOUT: i32 = 7;
     pub const MOLE_LAYOUT: i32 = 8;
+    pub const FACE_DETAIL: i32 = 400;
     pub const EYESHADOW: i32 = 401;
     pub const CHEEK: i32 = 402;
     pub const LIP: i32 = 403;
@@ -68,6 +73,7 @@ mod cat {
     pub const FACE_PAINT: i32 = 405;
     pub const NOSE: i32 = 414;
     pub const MOLE: i32 = 415;
+    pub const BODY_DETAIL: i32 = 420;
     /// The body's paints and the clothes' emblems.
     pub const BODY_PAINT: i32 = 421;
     pub const SUNBURN: i32 = 422;
@@ -697,6 +703,9 @@ pub fn apply(
     // List textures.
     let nip = cx.list_texture(cat::NIP, int(body, "nipId"), tex_key::NIP);
     let underhair = cx.list_texture(cat::UNDERHAIR, int(body, "underhairId"), tex_key::UNDERHAIR);
+    let [body_detail, body_normal] = [tex_key::DETAIL, tex_key::DETAIL_NORMAL]
+        .map(|tex| cx.list_texture(cat::BODY_DETAIL, int(body, "detailId"), tex));
+    let face_detail = cx.list_texture(cat::FACE_DETAIL, int(face, "detailId"), tex_key::DETAIL);
     let cheek = cx.list_texture(cat::CHEEK, int(makeup, "cheekId"), tex_key::CHEEK);
     let lip = cx.list_texture(cat::LIP, int(makeup, "lipId"), tex_key::LIP);
     let lipline = cx.list_texture(cat::LIPLINE, int(face, "lipLineId"), tex_key::LIPLINE);
@@ -799,6 +808,10 @@ pub fn apply(
                     set_color(m, "_Under_hair_color", col(body, "underhairColor"));
                     // Slider 3 is the bust size.
                     set_float(m, "_Bust_size", shape.get(3).copied());
+                    set_float(m, "_SkinIntensity", num(body, "detailPower"));
+                    set_float(m, "_Bust_shadowonoff", flag(body, "drawBustShadow"));
+                    set_texture(m, "_Detail_mask_02", body_detail.clone());
+                    set_texture(m, "_Normal_map", body_normal.clone());
                     set_texture(m, "_Nip", nip.clone());
                     set_texture(m, "_Under_hair_texture", underhair.clone());
                     set_texture(m, "_Cloth_alpha", top_mask.clone());
@@ -811,6 +824,7 @@ pub fn apply(
                     set_color(m, "_Shadow_color", col(body, "skinShadowColor"));
                     set_color(m, "_spcolor", col(face, "detailColor"));
                     set_float(m, "_sppower", num(face, "detailPower"));
+                    set_texture(m, "_spmap", face_detail.clone());
                     set_color(m, "_Cheek_color", col(makeup, "cheekColor"));
                     set_color(m, "_Cheek_highlight_color", col(makeup, "cheekHighlightColor"));
                     let pos = field_floats(makeup, "cheekPos");
@@ -836,6 +850,7 @@ pub fn apply(
                         set_color(m, "_Sub_color_01", col(part, "startColor"));
                         set_color(m, "_Sub_color_02", col(part, "endColor"));
                         set_color(m, "_Highlight_color", col(part, "glossColor"));
+                        set_float(m, "_LightLength", num(hair, "glossSize"));
                         set_color(m, "_Shadow_color", col(part, "shadowColor"));
                         set_color(m, "_Ex_hair_color", col(part, "meshColor"));
                         set_float(m, "_Ex_hair_color_onoff", flag(part, "useMesh"));
@@ -848,6 +863,8 @@ pub fn apply(
                 "AC/eyebrow" => {
                     set_color(m, "_eyebrow_color01", col(face, "eyebrowColor"));
                     set_color(m, "_eyebrow_color02", col(face, "eyebrowColor2"));
+                    set_float(m, "_BrowLength", num(face, "eyebrowWidth"));
+                    set_float(m, "_BrowWidth", num(face, "eyebrowHeight"));
                     if let Some(t) = &eyebrow {
                         set_texture(m, "_eyebrow_texture", Some(t.clone()));
                     }
@@ -885,6 +902,10 @@ pub fn apply(
                     }
                     set_float(m, "_Grade_position", num(p, "eyeGradPosition"));
                     set_float(m, "_Grade_size", num(p, "eyeGradSize"));
+                    let grade =
+                        int(p, "gradMaskId").and_then(|id| cx.install.lists.get(category::MT_EYE_GRADATION, id));
+                    let grade = cx.row_texture(grade, tex_key::EYE_GRADATION, tex_key::EYE_GRADATION_AB);
+                    set_texture(m, "_Grade_texture", grade);
                     set_color(m, "_Eye_white_color_01", col(face, "whiteBaseColor"));
                     set_color(m, "_Eye_white_color_02", col(face, "whiteSubColor"));
                     set_texture(m, "_Shadow_mask", eye_white.clone());
@@ -1273,6 +1294,37 @@ mod tests {
         assert!(
             near(&h, &[0.943_987_6, 1.257_962_5, 0.024_562_895, -0.315_101_15]),
             "{h:?}"
+        );
+    }
+
+    #[test]
+    fn a_card_keeps_its_brows_shine_and_skin_detail() {
+        let card = super::super::default_dir().join("DefaultData/0/chara/female/AC_F_013.png");
+        let Ok(install) = super::super::shared() else {
+            eprintln!("skipped: no AiComi");
+            return;
+        };
+        let card = install.card(card.to_str().unwrap()).unwrap();
+        let chara = super::super::build(&install, &card, &Default::default()).unwrap();
+        let value = |shader: &str, prop: &str| {
+            let mut all = chara.scene.renderers.iter().flat_map(|r| &r.materials);
+            all.find(|m| m.shader == shader).expect(shader).floats[prop]
+        };
+        assert_eq!(
+            value("AC/eyebrow", "_BrowLength"),
+            num(&card.face, "eyebrowWidth").unwrap()
+        );
+        assert_eq!(
+            value("AC/eyebrow", "_BrowWidth"),
+            num(&card.face, "eyebrowHeight").unwrap()
+        );
+        assert_eq!(
+            value("AC/skin_body", "_SkinIntensity"),
+            num(&card.body, "detailPower").unwrap()
+        );
+        assert_eq!(
+            value("AC/hair", "_LightLength"),
+            num(&card.coordinates[card.worn_outfit()].hair, "glossSize").unwrap()
         );
     }
 
