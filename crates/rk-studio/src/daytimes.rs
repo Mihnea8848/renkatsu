@@ -13,7 +13,7 @@
 //! that both files read alike and a new value needs no code here but its
 //! name in `GROUPS`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -234,6 +234,13 @@ impl Changes {
             changes.tidy();
             *changes != Changes::default()
         });
+    }
+
+    /// Forgets the lights that are not `there`.
+    pub(crate) fn keep_lights(&mut self, there: &dyn Fn(&str) -> bool) {
+        self.lights.retain(|id, _| there(id));
+        self.at.values_mut().for_each(|c| c.keep_lights(there));
+        self.tidy();
     }
 
     /// The part for one of the times, or for all day.
@@ -618,25 +625,43 @@ impl Times {
     }
 
     /// Takes the files as they are on the disk now. What was changed and
-    /// not saved stays.
-    fn take(&mut self, files: Vec<Daytime>) {
-        let mut deleted = HashSet::new();
-        for old in std::mem::replace(&mut self.saved, files) {
-            match self.project.get(&old.name) {
-                Some(changes) if *changes == old.changes => {
-                    self.project.remove(&old.name);
-                }
-                Some(_) => {}
-                None => {
-                    deleted.insert(old.name);
-                }
-            }
+    /// not saved stays. Gives what happened to them outside the studio.
+    pub(crate) fn take(&mut self, files: Vec<Daytime>) -> Vec<FileChange> {
+        let was = std::mem::replace(&mut self.saved, files);
+        let of = |all: &[Daytime], name: &str| all.iter().find(|d| d.name == name).map(|d| d.changes.clone());
+        let names: BTreeSet<&String> = was.iter().chain(&self.saved).map(|d| &d.name).collect();
+        let change = |name: &String| FileChange {
+            name: name.clone(),
+            was: of(&was, name),
+            now: of(&self.saved, name),
+        };
+        let mut changed: Vec<FileChange> = names.into_iter().map(change).collect();
+        changed.retain(|c| c.was != c.now && self.project.get(&c.name) != c.now.as_ref());
+        for c in &changed {
+            c.follow(&mut self.project);
         }
-        for new in self.saved.iter().filter(|d| !deleted.contains(&d.name)) {
-            self.project
-                .entry(new.name.clone())
-                .or_insert_with(|| new.changes.clone());
+        changed
+    }
+}
+
+/// What a file of a time of day had and has now, if there was or is one.
+pub(crate) struct FileChange {
+    name: String,
+    was: Option<Changes>,
+    now: Option<Changes>,
+}
+
+impl FileChange {
+    /// Brings the times in line with it, unless they have a change of their
+    /// own.
+    pub fn follow(&self, times: &mut BTreeMap<String, Changes>) {
+        if times.get(&self.name) != self.was.as_ref() {
+            return;
         }
+        match &self.now {
+            Some(now) => times.insert(self.name.clone(), now.clone()),
+            None => times.remove(&self.name),
+        };
     }
 }
 
@@ -1036,8 +1061,8 @@ impl Daytimes {
     }
 
     /// Reads the project's files again, and gives what is wrong with them.
-    pub fn refresh(&mut self, project: &Project, times: &mut Times) -> Vec<String> {
-        self.set_clock(crate::editor::clock(project), times);
+    pub fn refresh(&mut self, project: &Project, doc: &mut Document) -> Vec<String> {
+        self.set_clock(crate::editor::clock(project), &mut doc.times);
         let mut all: Vec<Daytime> = Vec::new();
         self.sound.set_root(&project.root);
         let mut wrong = Vec::new();
@@ -1060,7 +1085,7 @@ impl Daytimes {
                 d.file
             ))
         }));
-        times.take(all);
+        doc.take_daytimes(all);
         wrong
     }
 
@@ -1870,10 +1895,13 @@ mod tests {
         let dusk = changes("[sound]\nbackground = \"Sounds/dusk.ogg\"\n[map]\nlight_intensity = 0.9");
         write(&folder.join("Dusk.rkdaytime"), &dusk).unwrap();
         std::fs::write(folder.join("Noon.rkdaytime"), "format = 1\nmap = 3").unwrap();
-        std::fs::write(folder.join("dusk.RKDAYTIME"), "format = 1").ok();
-        let (mut studio, mut times) = (Daytimes::default(), Times::default());
-        let wrong = studio.refresh(&project, &mut times);
-        assert_eq!(times.project.len(), 1);
+        // Where capitals do not count this is the same file, which stays.
+        if let Ok(mut file) = std::fs::File::create_new(folder.join("dusk.RKDAYTIME")) {
+            std::io::Write::write_all(&mut file, b"format = 1").unwrap();
+        }
+        let (mut studio, mut doc) = (Daytimes::default(), Document::new(Scene::new()));
+        let wrong = studio.refresh(&project, &mut doc);
+        assert_eq!(doc.times.project.len(), 1);
         let noon = [("Times of Day/Noon.rkdaytime".to_owned(), Some(dusk.clone()))];
         assert!(write_all(&root, &noon).is_err(), "what can not be read stays");
         assert!(wrong.iter().any(|w| w.contains("Noon.rkdaytime")), "{wrong:?}");
@@ -1884,6 +1912,13 @@ mod tests {
             changes(&format!("[lights.{}]\non = false\n[lights.999]\non = false", light.0)),
         );
         scene.daytimes.get_mut("Dusk").unwrap().sound.background = Some("Sounds/dusk.ogg".into());
+        let off = |at: &str, id: &str| format!("[{at}lights.{id}]\non = false\n");
+        let (deleted, rain) = (
+            off("at.Dawn.", "999"),
+            off("at.Dusk.", "999") + &off("at.Dusk.", &light.0.to_string()),
+        );
+        scene.daytimes.insert("Storm".into(), changes(&deleted));
+        scene.daytimes.insert("Rain".into(), changes(&rain));
         project.save_scene(&scene).unwrap();
         project
             .retarget(&|f| (f == "Sounds/dusk.ogg").then(|| "Sounds/Night/dusk.ogg".to_owned()))
@@ -1891,14 +1926,17 @@ mod tests {
         let back = project.read_scene_at(&project.file.scene).unwrap();
         let own = &back.daytimes["Dusk"];
         assert_eq!(own.lights.keys().collect::<Vec<_>>(), [&light.0.to_string()]);
-        studio.refresh(&project, &mut times);
-        for sound in [&own.sound, &times.project["Dusk"].sound] {
+        let rain = back.daytimes["Rain"].part(Some("Dusk")).unwrap();
+        assert_eq!(rain.lights.keys().collect::<Vec<_>>(), [&light.0.to_string()]);
+        assert_eq!(back.daytimes["Storm"], Changes::default(), "only a deleted light's");
+        studio.refresh(&project, &mut doc);
+        for sound in [&own.sound, &doc.times.project["Dusk"].sound] {
             assert_eq!(sound.background.as_deref(), Some("Sounds/Night/dusk.ogg"));
         }
-        assert_eq!(times.project["Dusk"].groups, dusk.groups);
+        assert_eq!(doc.times.project["Dusk"].groups, dusk.groups);
         // The game's own window has them from its start too.
         let st = crate::state::State::new(project, back);
-        assert_eq!(st.doc.times.project, times.project);
+        assert_eq!(st.doc.times.project, doc.times.project);
         let _ = std::fs::remove_dir_all(&root);
     }
 

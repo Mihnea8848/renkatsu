@@ -132,6 +132,9 @@ impl State {
             .change_scenes(&mut |scene| daytimes::rename(&mut scene.daytimes, old, new))?;
         self.doc.rename_daytime(old, new);
         daytimes::rename(&mut self.saved.daytimes, old, new);
+        if let Some(game) = &mut self.game {
+            game.rename_daytime(old, new);
+        }
         let page = &mut self.daytime_page;
         for name in [&mut page.name, &mut page.at].into_iter().flatten() {
             if same(name, old) {
@@ -260,7 +263,7 @@ mod tests {
     use super::*;
     use crate::daytimes::find;
     use crate::project::Project;
-    use crate::scene::Scene;
+    use crate::scene::{Document, Scene};
 
     const STORY: &str = "clock slots \"Dawn\" from 5:00 \"Dusk\" from 18:00\nlabel start:\n    clock set \"Dusk\"\n";
     const SCRIPT: &str = "Story/script.rks";
@@ -293,6 +296,58 @@ mod tests {
     }
 
     #[test]
+    fn undo_leaves_files_that_changed_outside() {
+        let mut st = state("undo-files");
+        let file = |st: &State, name: &str| st.project.root.join(format!("Times of Day/{name}.rkdaytime"));
+        let bright: Changes = toml::from_str("[map]\nlight_intensity = 0.9").unwrap();
+        daytimes::write(&file(&st, "Evenings/Noon"), &bright).unwrap();
+        st.read_daytimes();
+
+        st.doc.add("Box", crate::scene::Content::Item);
+        daytimes::write(&file(&st, "Night"), &bright).unwrap();
+        daytimes::write(&file(&st, "Evenings/Dusk"), &bright).unwrap();
+        std::fs::remove_file(file(&st, "Evenings/Noon")).unwrap();
+        st.read_daytimes();
+        let now = st.doc.times.project.clone();
+        assert_eq!(now.keys().collect::<Vec<_>>(), ["Dusk", "Night"]);
+        for step in [Document::undo, Document::redo] {
+            assert!(step(&mut st.doc));
+            assert_eq!(st.doc.times.project, now);
+            assert_eq!(st.doc.times.unsaved(), []);
+        }
+
+        // What was edited here is still undone, saved or not.
+        let red = Some("#ff0000".to_owned());
+        st.doc.edit_daytime("Dusk", false, |c| c.color = red.clone());
+        st.doc.delete_daytime("Night");
+        assert!(st.save());
+        assert!(!file(&st, "Night").exists());
+        assert!(st.doc.undo());
+        assert_eq!(st.doc.times.project["Night"], bright);
+        assert_eq!(st.doc.times.project["Dusk"].color, red);
+        assert!(st.doc.undo());
+        assert_eq!(st.doc.times.project, now);
+        done(st);
+    }
+
+    #[test]
+    fn a_rename_reaches_what_a_game_put_aside() {
+        let mut st = state("rename-play");
+        st.doc
+            .edit_daytime("Dusk", false, |c| c.color = Some("#ff0000".to_owned()));
+        crate::game::tests::game(&mut st);
+        st.rename_daytime(&egui::Context::default(), "Dusk", "Sunset");
+        crate::game::stop(&mut st, true);
+        for _ in 0..2 {
+            assert_eq!(st.doc.times.project.keys().collect::<Vec<_>>(), ["Sunset"]);
+            assert_eq!(st.doc.scene().daytimes.keys().collect::<Vec<_>>(), ["Sunset"]);
+            assert_eq!(st.saved.daytimes.keys().collect::<Vec<_>>(), ["Sunset"]);
+            st.doc.undo();
+        }
+        done(st);
+    }
+
+    #[test]
     fn a_time_without_hours_is_renamed_in_scripts() {
         let ctx = egui::Context::default();
         let mut st = state("rename-over");
@@ -320,7 +375,7 @@ mod tests {
         daytimes::write_all(&root, &files).unwrap();
         // Dusk has its own file already.
         assert_eq!(
-            st.daytimes.refresh(&st.project, &mut st.doc.times),
+            st.daytimes.refresh(&st.project, &mut st.doc),
             ["Times of Day/Dwan.rkdaytime is for a time the clock does not have. Did you mean 'Dawn'?"]
         );
         done(st);

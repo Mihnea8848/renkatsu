@@ -3138,7 +3138,7 @@ impl State {
     }
 
     pub(crate) fn read_daytimes(&mut self) {
-        for wrong in self.daytimes.refresh(&self.project, &mut self.doc.times) {
+        for wrong in self.daytimes.refresh(&self.project, &mut self.doc) {
             self.log.warn(wrong);
         }
     }

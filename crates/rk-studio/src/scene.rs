@@ -2483,9 +2483,7 @@ impl Scene {
         scene.sequence.tidy();
         // A deleted light's changes stay until here, for undo.
         for changes in scene.daytimes.values_mut() {
-            changes
-                .lights
-                .retain(|id, _| self.objects.iter().any(|o| o.id.0.to_string() == *id));
+            changes.keep_lights(&|id| self.objects.iter().any(|o| o.id.0.to_string() == id));
         }
         scene
     }
@@ -2842,6 +2840,17 @@ impl Document {
         }
         crate::daytimes::rename(&mut self.scene.daytimes, old, new);
         self.times.rename(old, new);
+    }
+
+    /// Takes the files of the times as they are on the disk, now and at every
+    /// step of the history: undoing an edit does not undo what was done to
+    /// them outside the studio.
+    pub(crate) fn take_daytimes(&mut self, files: Vec<crate::daytimes::Daytime>) {
+        for change in self.times.take(files) {
+            for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+                change.follow(&mut snapshot.daytimes);
+            }
+        }
     }
 
     /// An object with everything below it, as copies to paste.

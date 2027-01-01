@@ -105,7 +105,7 @@ def _add_renpy_names():
     import _rk_pick
     SAFE.update(_names(_rk_pick, [ "Target" ]))
     import _rk_place
-    SAFE.update(_names(_rk_place, [ "Pin" ]))
+    SAFE.update(_names(_rk_place, [ "Pin", "At" ]))
     import _rk_hud
     SAFE.update(_names(_rk_hud, [ "Button" ]))
     VALUES[("renkatsu", "timeline")] = renkatsu.timeline

@@ -296,6 +296,9 @@ fn a_clock_with_hours_moves_by_minutes_and_times() {
         "$ hour += 20",
         "$ renkatsu.clock.advance(hours=1, minutes=5)",
         "$ renkatsu.clock.set(\"6:05\", day=1)",
+        "clock advance 0:00",
+        "clock advance 0 minutes",
+        "$ renkatsu.clock.advance(minutes=0)",
     ];
     let lines: String = moves.iter().map(|m| format!("    {m}\n    {now}\n")).collect();
     let played = play("clock-hours", &format!("{HOURS}label start:\n    {now}\n{lines}"), &[]);
@@ -319,6 +322,9 @@ fn a_clock_with_hours_moves_by_minutes_and_times() {
             // What the game itself writes counts from the next move on.
             "4:30 Red moon 1 7 Sunday",
             "5:35 Dawn 0 8 Monday",
+            "6:05 Dawn 0 1 Monday",
+            "6:05 Dawn 0 1 Monday",
+            "6:05 Dawn 0 1 Monday",
             "6:05 Dawn 0 1 Monday",
         ]
     );

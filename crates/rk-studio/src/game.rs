@@ -193,6 +193,12 @@ impl Game {
         (&self.kept.doc, &self.kept.saved)
     }
 
+    /// Gives a time of day another name in the scene put aside.
+    pub fn rename_daytime(&mut self, old: &str, new: &str) {
+        self.kept.doc.rename_daytime(old, new);
+        crate::daytimes::rename(&mut self.kept.saved.daytimes, old, new);
+    }
+
     /// Swaps the edited scene with the game's, in the state's hands.
     pub fn swap(&mut self, st: &mut State) {
         std::mem::swap(&mut self.kept.doc, &mut st.doc);
@@ -866,7 +872,9 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
     let scene = st.doc.scene().clone();
     let mut doc = Document::new(scene.clone());
     doc.times = st.doc.times.clone();
-    doc.times.chosen = None;
+    for category in crate::daytimes::Category::ALL {
+        doc.times.pick(category, None);
+    }
     let kept = Kept {
         doc: std::mem::replace(&mut st.doc, doc),
         saved: st.saved.clone(),
@@ -1843,13 +1851,13 @@ impl Run {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::project::Project;
 
     /// A game on a scene with one object, whose story is a process that
     /// says nothing a story would: this test program, listing its tests.
-    fn game(st: &mut State) {
+    pub(crate) fn game(st: &mut State) {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--list", "--exact", "no such test"]);
         let story = RemoteStory::start(command).unwrap();
@@ -1884,6 +1892,23 @@ mod tests {
         assert_eq!((st.playback, st.clock), (Playback::Paused, 1.5));
         st.run(crate::state::Command::Undo);
         assert_eq!(st.doc.scene().objects(), Scene::new().objects());
+    }
+
+    #[test]
+    fn a_game_starts_without_the_weather_the_editor_shows() {
+        let mut st = state();
+        for (category, name) in crate::daytimes::Category::ALL
+            .into_iter()
+            .zip(["Dusk", "Rain", "Blackout"])
+        {
+            st.doc.times.pick(category, Some(name.to_owned()));
+        }
+        game(&mut st);
+        let picked =
+            |st: &State| crate::daytimes::Category::ALL.map(|c| st.doc.times.picked(c).unwrap_or_default().to_owned());
+        assert_eq!(picked(&st), ["", "", ""]);
+        stop(&mut st, true);
+        assert_eq!(picked(&st), ["Dusk", "Rain", "Blackout"]);
     }
 
     #[test]

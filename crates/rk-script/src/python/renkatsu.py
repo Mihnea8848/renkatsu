@@ -227,7 +227,7 @@ def event(name, over=None):
 class _Clock(object):
     """The clock of the game: `renkatsu.clock`."""
 
-    def advance(self, by=None, hours=0, minutes=0):
+    def advance(self, by=None, hours=None, minutes=None):
         _rk_clock.advance(by, hours, minutes)
 
     def set(self, time=None, day=None):

@@ -296,6 +296,43 @@ label map:
 }
 
 #[test]
+fn a_pin_the_story_keeps_is_saved() {
+    let text = r#"default kept = None
+screen place_map(name, picture, items, close):
+    $ renpy.store.kept = items[0]
+    textbutton "Go" action items[0].action
+map "town" "town.png"
+place "School" map "town" at (520, 230) jump school
+label start:
+    map open "town"
+label school:
+    "[kept.name] at [kept.at[0]]."
+"#;
+    let story = Story::start(script(text), &trusted(), StoryOptions::default());
+    let mut saved = None;
+    while let Some(event) = story.next_event() {
+        story.reply(match event {
+            Event::Interact { ui, .. } if ui.map => {
+                let action = ui.screens[0].children[0].button.as_ref().and_then(|b| b.action);
+                Reply::Act {
+                    action: action.unwrap(),
+                    value: None,
+                }
+            }
+            Event::Interact { .. } => Reply::Save,
+            Event::Saved(save) => {
+                saved = Some(save.unwrap());
+                Reply::Stop
+            }
+            Event::Failed { error, .. } => panic!("{error}"),
+            _ => continue,
+        });
+    }
+    let story = Story::load(script(text), &saved.unwrap(), &trusted(), StoryOptions::default()).unwrap();
+    assert_eq!(drive(story, &[]).0, ["School at 520."]);
+}
+
+#[test]
 fn a_project_draws_its_own_map() {
     let text = r#"screen place_map(name, picture, items, close):
     text "[name] [picture] [close]"

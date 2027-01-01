@@ -308,22 +308,25 @@ def called():
         renpy.dynamic(_in_on_clock=True)
 
 
-def advance(by=None, hours=0, minutes=0):
+def advance(by=None, hours=None, minutes=None):
     clock = _clock()
     clock.index(0)
     if isinstance(minutes, str):
-        minutes = _minutes(minutes)
-    if hours or minutes:
+        span, minutes = minutes, _minutes(minutes)
+        if minutes is None:
+            raise ValueError("%r is not hours and minutes, such as 1:30." % span)
+    if hours is not None or minutes is not None:
         if by is not None:
             raise TypeError("The clock moves on by times or by hours, not by both.")
         if not clock.length:
             raise Exception(NO_HOURS)
-        on = hours * 60 + minutes
+        on = (hours or 0) * 60 + (minutes or 0)
         if on != int(on) or on < 0:
             raise ValueError("The clock moves on by whole minutes, not %r. clock set goes to any time." % (on,))
-        at, day = now()
-        days, at = divmod(at + int(on), clock.length)
-        move(at, day + days)
+        if on:
+            at, day = now()
+            days, at = divmod(at + int(on), clock.length)
+            move(at, day + days)
         return
     if by is None:
         by = 1
