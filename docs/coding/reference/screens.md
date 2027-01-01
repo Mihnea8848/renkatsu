@@ -322,7 +322,10 @@ A picture with parts to click.
 - `hotspot`: A part to click: its place, its size and an action. In a pick screen, `hotspot i` lies over the thing i stands for, and what is in it is placed from there.
 - `highlight`: The colour of the line around that thing while the pointer is on it.
 - `idle_highlight`: That of the line before.
-- `highlight_fill`: What is laid over the thing under the pointer.
+- `highlight_fill`: The colour laid over the thing under the pointer.
+- `idle_highlight_fill`: That before.
+- `highlight_edge`: The colour of a thin line around the other.
+- `highlight_behind`: What shows of it where something else stands in front: "hidden" for nothing, "fainter" or "visible".
 
 ### `use`
 

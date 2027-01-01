@@ -1026,7 +1026,7 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
-        !st.scene_clipboard.is_empty(),
+        !st.scene_clipboard.objects.is_empty(),
         "Nothing copied",
     ) {
         command = Some(Command::Paste);
@@ -1159,7 +1159,7 @@ fn scene_menu(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
-        !st.scene_clipboard.is_empty(),
+        !st.scene_clipboard.objects.is_empty(),
         "Nothing copied",
     ) {
         command = Some(Command::Paste);

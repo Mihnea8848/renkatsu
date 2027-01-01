@@ -8,8 +8,8 @@ use egui::{Color32, ColorImage, TextureHandle};
 use glam::{Vec2, Vec4};
 use rk_script::ui::{Color, Dots, Plate, Tail};
 
-/// Plates kept, for those that show again.
-const KEPT: usize = 96;
+/// How many bytes of plates are kept, for those that show again.
+const KEPT: usize = 32 << 20;
 
 /// The plates drawn so far, by how they look and how large they are.
 #[derive(Default)]
@@ -18,14 +18,18 @@ pub struct Plates(Vec<(Plate, [usize; 2], TextureHandle)>);
 impl Plates {
     /// `size` in pixels, `unit` of them to one of the plate's own.
     pub fn get(&mut self, ctx: &egui::Context, plate: &Plate, size: [usize; 2], unit: f32) -> TextureHandle {
-        if let Some((.., known)) = self.0.iter().find(|(p, s, _)| s == &size && p == plate) {
-            return known.clone();
+        if let Some(at) = self.0.iter().position(|(p, s, _)| s == &size && p == plate) {
+            // The ones that show go last.
+            self.0[at..].rotate_left(1);
+            return self.0[self.0.len() - 1].2.clone();
         }
         let texture = ctx.load_texture("plate", draw(plate, size, unit), egui::TextureOptions::LINEAR);
-        if self.0.len() >= KEPT {
-            drop(self.0.remove(0));
-        }
         self.0.push((plate.clone(), size, texture.clone()));
+        let mut bytes: usize = self.0.iter().map(|(_, [w, h], _)| w * h * 4).sum();
+        while bytes > KEPT && self.0.len() > 1 {
+            let (_, [w, h], _) = self.0.remove(0);
+            bytes -= w * h * 4;
+        }
         texture
     }
 }
@@ -186,6 +190,20 @@ mod tests {
 
     fn at(image: &ColorImage, x: usize, y: usize) -> [u8; 4] {
         image.pixels[y * image.size[0] + x].to_array()
+    }
+
+    #[test]
+    fn plates_take_no_more_than_their_share() {
+        let (ctx, mut plates) = (egui::Context::default(), Plates::default());
+        let plate = Plate::default();
+        let large = |i: usize| [2000, 1000 + i];
+        for i in 0..8 {
+            // The first one shows all the time.
+            drop(plates.get(&ctx, &plate, large(0), 1.0));
+            drop(plates.get(&ctx, &plate, large(i), 1.0));
+        }
+        let sizes: Vec<_> = plates.0.iter().map(|p| p.1).collect();
+        assert_eq!(sizes, [large(5), large(6), large(0), large(7)]);
     }
 
     #[test]

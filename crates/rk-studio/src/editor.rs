@@ -2239,7 +2239,7 @@ mod tests {
         let (ctx, mut st) = writing("time", text, text.rfind("Dusk").unwrap() + 1);
         let project = st.project.clone();
         let files = [("Times of Day/Dusk.rkdaytime".to_owned(), Some(Default::default()))];
-        crate::daytimes::write_all(&project.root, &files).unwrap();
+        crate::daytimes::write_all(&project.root, &files);
         st.read_daytimes();
         let none = Modifiers::NONE;
         panel(&ctx, &look(), &mut st, vec![key(Key::F2, none), vec![], vec![]]);

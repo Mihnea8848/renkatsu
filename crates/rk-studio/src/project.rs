@@ -91,10 +91,15 @@ fn is_project_file(path: &Path) -> bool {
     path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
-/// Whether a path that a file of the project names stays in the project.
-pub(crate) fn stays_inside(file: &str) -> bool {
+/// Where a file is that the project names, or none for one that is not in
+/// it: an absolute path, one with `..`, or a link that leads out.
+pub(crate) fn file_inside(root: &Path, file: &str) -> Option<PathBuf> {
     use std::path::Component::{CurDir, Normal};
-    Path::new(file).components().all(|c| matches!(c, Normal(_) | CurDir))
+    let path = root.join(file);
+    let steps = Path::new(file).components().all(|c| matches!(c, Normal(_) | CurDir));
+    let real = (path.canonicalize(), root.canonicalize());
+    let leaves = matches!(real, (Ok(path), Ok(root)) if !path.starts_with(&root));
+    (steps && !leaves).then_some(path)
 }
 
 /// The project files in a folder, by name.
@@ -180,6 +185,10 @@ pub struct GameSettings {
     /// When things to pick and characters are outlined
     /// (`rk_script::pick::HIGHLIGHTS`).
     pub highlights: [String; 2],
+    /// How that looks (`rk_script::gui::HIGHLIGHT_LOOKS`), and what shows of
+    /// it behind other things (`rk_script::gui::BEHIND`).
+    pub highlight_look: String,
+    pub highlight_behind: String,
     /// How places on a map look (`rk_script::gui::PLACES`).
     pub places: String,
     /// How large they are, in percent.
@@ -207,6 +216,8 @@ impl Default for GameSettings {
             accent: rk_script::gui::ACCENT.to_owned(),
             marks: rk_script::gui::MARKS[0].to_owned(),
             highlights: rk_script::gui::HIGHLIGHTS.map(str::to_owned),
+            highlight_look: rk_script::gui::HIGHLIGHT_LOOKS[0].to_owned(),
+            highlight_behind: rk_script::gui::BEHIND[0].to_owned(),
             places: rk_script::gui::PLACES[0].to_owned(),
             place_size: 100,
             hud_clock: true,

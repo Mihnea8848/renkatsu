@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use glam::{Mat4, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 /// What to outline, and how.
@@ -29,9 +30,12 @@ pub struct Highlight {
     pub fill: [f32; 4],
     /// The outline's width in pixels.
     pub width: f32,
-    /// Only what shows is outlined, not what stands behind something. Needs
-    /// `Environment::camera_depth`.
-    pub shown_only: bool,
+    /// A second line around the first, and its width. Straight and linear.
+    pub edge: [f32; 4],
+    pub edge_width: f32,
+    /// How much shows where something else stands in front, from 0 to 1.
+    /// Anything less than 1 needs `Environment::camera_depth`.
+    pub behind: f32,
     /// The colours are as the screen shows them instead of linear, and mix
     /// with the picture that way, which keeps dark things dark. The target
     /// has to allow a view of its format without sRGB.
@@ -60,17 +64,57 @@ pub(crate) struct Pass {
 
 struct Shape {
     points: Arc<Vec<[f32; 3]>>,
+    around: Box3,
     buffer: wgpu::Buffer,
     /// Drawn since the last `forget_unused`.
     used: bool,
+}
+
+/// How far in front of an outlined thing another may stand, in metres, and not
+/// hide its line.
+const TOUCHING: f32 = 0.25;
+
+/// A box in the world, by its lowest and its highest corner.
+#[derive(Clone, Copy)]
+pub(crate) struct Box3(pub Vec3, pub Vec3);
+
+impl Box3 {
+    fn of(points: &[[f32; 3]]) -> Box3 {
+        let none = Box3(Vec3::INFINITY, Vec3::NEG_INFINITY);
+        let points = points.iter().map(|p| Vec3::from(*p));
+        points.fold(none, |b, p| Box3(b.0.min(p), b.1.max(p)))
+    }
+}
+
+/// The part of a picture of `size` that boxes take, `margin` pixels wider: its
+/// corner and its size. All of it when one reaches behind the camera.
+fn part_of(view_proj: Mat4, boxes: &[Box3], margin: f32, size: [u32; 2]) -> [u32; 4] {
+    let whole = Vec2::new(size[0] as f32, size[1] as f32);
+    let (mut low, mut high) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+    for Box3(a, b) in boxes.iter().filter(|b| b.0.cmple(b.1).all()) {
+        for i in 0..8 {
+            let pick = |bit: usize, axis: usize| if i & bit == 0 { a[axis] } else { b[axis] };
+            let at = view_proj * Vec3::new(pick(1, 0), pick(2, 1), pick(4, 2)).extend(1.0);
+            if at.w < 1e-3 {
+                return [0, 0, size[0], size[1]];
+            }
+            let at = Vec2::new(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5) * whole;
+            (low, high) = (low.min(at), high.max(at));
+        }
+    }
+    let low = (low - margin).clamp(Vec2::ZERO, whole).floor();
+    let high = (high + margin).clamp(low, whole).ceil();
+    [low.x, low.y, high.x - low.x, high.y - low.y].map(|v| v as u32)
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
     color: [f32; 4],
+    edge: [f32; 4],
     fill: [f32; 4],
-    width: [f32; 4],
+    sizes: [f32; 4],
+    camera: [f32; 4],
 }
 
 impl Pass {
@@ -225,6 +269,7 @@ impl Pass {
                 None => {
                     self.shapes.push(Shape {
                         points: points.clone(),
+                        around: Box3::of(points),
                         buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                             label: Some("highlight shape"),
                             contents: bytemuck::cast_slice(points),
@@ -247,7 +292,9 @@ impl Pass {
         self.shapes.retain_mut(|s| std::mem::take(&mut s.used));
     }
 
-    /// Paints the outline of the silhouette in `mask` onto `target`.
+    /// Paints the outline of the silhouette in `mask` onto `target`. `others`
+    /// are boxes around what is in it besides the shapes, if they are known, and
+    /// `camera` its matrix, its near and its far plane.
     pub(crate) fn paint(
         &self,
         device: &wgpu::Device,
@@ -256,16 +303,25 @@ impl Pass {
         scene: &wgpu::TextureView,
         target: &wgpu::TextureView,
         highlight: &Highlight,
+        camera: (Mat4, f32, f32),
+        others: Option<Vec<Box3>>,
     ) {
+        let (view_proj, near, far) = camera;
+        let size = [target.texture().width(), target.texture().height()];
+        let part = others.map_or([0, 0, size[0], size[1]], |mut boxes| {
+            let shape = |s: &&Shape| highlight.shapes.iter().any(|p| Arc::ptr_eq(p, &s.points));
+            boxes.extend(self.shapes.iter().filter(shape).map(|s| s.around));
+            part_of(view_proj, &boxes, highlight.width + highlight.edge_width + 2.0, size)
+        });
+        if part[2] == 0 || part[3] == 0 {
+            return;
+        }
         let params = Params {
             color: highlight.color,
+            edge: highlight.edge,
             fill: highlight.fill,
-            width: [
-                highlight.width.max(0.5),
-                f32::from(u8::from(highlight.shown_only)),
-                0.0,
-                0.0,
-            ],
+            sizes: [highlight.width.max(0.5), highlight.edge_width, highlight.behind, 0.0],
+            camera: [near, far, TOUCHING, 0.0],
         };
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("highlight"),
@@ -304,7 +360,7 @@ impl Pass {
             Some(_) => &self.shown_pipeline,
             None => &self.pipeline,
         };
-        let mut pass = crate::pass::Pass::new(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("highlight"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: plain.as_ref().unwrap_or(target),
@@ -319,9 +375,29 @@ impl Pass {
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
-        }));
+        });
+        let [x, y, w, h] = part;
+        pass.set_scissor_rect(x, y, w, h);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_part_of_the_picture_around_a_box_is_painted() {
+        let view = Mat4::perspective_rh(1.0, 1.0, 0.1, 100.0) * Mat4::from_translation(Vec3::new(0.0, 0.0, -10.0));
+        let cube = |x: f32, half: f32| Box3(Vec3::new(x, 0.0, 0.0) - half, Vec3::new(x, 0.0, 0.0) + half);
+        let [x, y, w, h] = part_of(view, &[cube(0.0, 1.0)], 4.0, [1000, 1000]);
+        assert_eq!((x, y), (1000 - x - w, 1000 - y - h));
+        // Its near side is 9 away: a ninth over the tangent of half a radian.
+        assert!((w as f32 - (1000.0 / 9.0 / 0.5f32.tan() + 8.0)).abs() <= 2.0, "{w}");
+        assert_eq!(part_of(view, &[cube(0.0, 20.0)], 4.0, [1000, 800]), [0, 0, 1000, 800]);
+        assert_eq!(part_of(view, &[], 4.0, [1000, 800])[2..], [0, 0]);
+        assert_eq!(part_of(view, &[cube(500.0, 1.0)], 4.0, [1000, 800])[2], 0);
     }
 }

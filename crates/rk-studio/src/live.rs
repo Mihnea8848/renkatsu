@@ -2879,6 +2879,16 @@ pub struct Built {
     pub pull_bones: bool,
 }
 
+/// How long an answer of `Live::meets` is good for.
+const MET_FOR: std::time::Duration = std::time::Duration::from_millis(100);
+
+struct Met {
+    id: ObjectId,
+    ray: (Vec3, Vec3),
+    far: Option<f32>,
+    at: std::time::Instant,
+}
+
 pub struct Live {
     /// Cut-out edges are smoothed, from the settings.
     pub smooth_edges: bool,
@@ -2942,6 +2952,7 @@ pub struct Live {
     pub outlines: Vec<Outline>,
     /// What the outlined hotspots are on.
     on_flags: Vec<Found>,
+    met: std::cell::RefCell<Vec<Met>>,
     /// The light goes to that of the scene bit by bit.
     glide: Option<Glide>,
     /// The layer the transform gizmo is drawn into.
@@ -2992,11 +3003,16 @@ pub struct Outline {
     pub objects: Vec<ObjectId>,
     /// Straight RGBA, linear in an editor and as shown in a game.
     pub color: [f32; 4],
+    /// That of a second line around the first.
+    pub edge: [f32; 4],
     /// The same, laid over them.
     pub fill: [f32; 4],
     /// In pixels of the picture.
     pub width: f32,
-    /// The outline of a game: not where something stands in front.
+    pub edge_width: f32,
+    /// How much shows where something else stands in front, from 0 to 1.
+    pub behind: f32,
+    /// The outline of a game, which is around furniture too.
     pub in_game: bool,
 }
 
@@ -3122,6 +3138,7 @@ impl Live {
             hold_camera: false,
             outlines: Vec::new(),
             on_flags: Vec::new(),
+            met: Default::default(),
             glide: None,
             gizmo: GizmoPass::new(&render_state.device),
             grid: GridPass::new(&render_state.device),
@@ -5461,7 +5478,7 @@ impl Live {
             pipeline: scene.look.pipeline(),
             ramp: self.actors.first().and_then(|a| a.chara.ramp.clone()),
             effects: Some(effects),
-            camera_depth: self.keep_depth || self.outlines.iter().any(|o| o.in_game),
+            camera_depth: self.keep_depth || self.outlines.iter().any(|o| o.behind < 1.0),
             clock: self.clock,
             alpha_to_coverage: self.smooth_edges,
             ..Default::default()
@@ -5678,9 +5695,11 @@ impl Live {
                 map_copies,
                 shapes,
                 color: o.color,
+                edge: o.edge,
                 fill: o.fill,
                 width: o.width,
-                shown_only: o.in_game,
+                edge_width: o.edge_width,
+                behind: o.behind,
                 as_shown: o.in_game,
             });
         }
@@ -5821,8 +5840,8 @@ impl Live {
     }
 
     /// How far along a ray a character, or a piece or a door of the map, is
-    /// met: by its triangles, on the CPU, which one or two of them can
-    /// afford in a frame.
+    /// met: by its triangles, on the CPU. For a character that is a few
+    /// milliseconds, so the same ray gets the same answer for a moment.
     pub fn meets(&self, scene: &Scene, id: ObjectId, origin: Vec3, dir: Vec3) -> Option<f32> {
         let Some(actor) = self.actors.iter().find(|a| a.id == id) else {
             let far = |(piece, m): (&MapPiece, glam::Mat4)| {
@@ -5836,6 +5855,22 @@ impl Live {
                 .filter_map(far)
                 .min_by(f32::total_cmp);
         };
+        let mut met = self.met.borrow_mut();
+        met.retain(|m| m.at.elapsed() < MET_FOR);
+        if let Some(known) = met.iter().find(|m| m.id == id && m.ray == (origin, dir)) {
+            return known.far;
+        }
+        let far = Self::character_met(actor, origin, dir);
+        met.push(Met {
+            id,
+            ray: (origin, dir),
+            far,
+            at: std::time::Instant::now(),
+        });
+        far
+    }
+
+    fn character_met(actor: &Actor, origin: Vec3, dir: Vec3) -> Option<f32> {
         let mut nearest: Option<f32> = None;
         for draw in actor.chara.scene.pose() {
             if draw.renderer.cast_shadows == ShadowCasting::ShadowsOnly {

@@ -48,8 +48,11 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State, header: Option<Rect>) {
         live.outlines = vec![crate::live::Outline {
             objects: selected,
             color: egui::Rgba::from(k.t.select_bright).to_array(),
+            edge: [0.0; 4],
             fill: [0.0; 4],
             width: 2.0 * ppp,
+            edge_width: 0.0,
+            behind: 1.0,
             in_game: false,
         }];
     }
@@ -2654,7 +2657,7 @@ fn edit_items(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
             "Paste",
             Action::Paste,
             Command::Paste,
-            !st.scene_clipboard.is_empty(),
+            !st.scene_clipboard.objects.is_empty(),
         ),
     ] {
         if widgets::menu_item(ui, k, g, text, &key(action), on) {
@@ -2716,7 +2719,7 @@ fn end_items(ui: &mut Ui, k: &Look, st: &State, id: ObjectId) -> Option<Command>
 fn empty_menu(ui: &mut Ui, k: &Look, st: &mut State, ctx: &egui::Context) -> Option<Command> {
     let mut command = None;
     widgets::menu_sub(ui, k, icon::PLUS, "Add", |ui| crate::panels::add_items(ui, k, st));
-    let paste = !st.scene_clipboard.is_empty();
+    let paste = !st.scene_clipboard.objects.is_empty();
     if widgets::menu_item(ui, k, icon::CLIPBOARD, "Paste", &st.keys.text(Action::Paste), paste) {
         command = Some(Command::Paste);
     }

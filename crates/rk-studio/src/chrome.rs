@@ -721,7 +721,7 @@ fn menus(ui: &mut Ui, k: &Look, st: &mut State, dock: &mut DockState<Panel>, res
             ("Redo", st.doc.can_redo(), Action::Redo),
             ("Copy", chosen, Action::Copy),
             ("Cut", chosen, Action::Cut),
-            ("Paste", !st.scene_clipboard.is_empty(), Action::Paste),
+            ("Paste", !st.scene_clipboard.objects.is_empty(), Action::Paste),
             ("Duplicate", chosen, Action::Duplicate),
             ("Rename", chosen, Action::Rename),
             ("Hide or show", chosen, Action::ToggleHidden),

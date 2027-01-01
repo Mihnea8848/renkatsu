@@ -901,12 +901,14 @@ def _setup(root, look, highlights, sizes, clock, developer, tall, text_speed, vo
     context = _context()
     context.root = root
     gui = context.store.gui
-    theme, accent, marks, places = look
+    theme, accent, marks, places, highlight, behind = look
     gui.project_theme = theme or "round dark"
     gui.project_accent_color = accent or "#f08d00"
     gui.project_mark_look = marks or "round sticker"
     gui.project_place_look = places or "banner"
     gui.project_highlight, gui.project_character_highlight = highlights
+    gui.project_highlight_look = highlight or "sticker"
+    gui.project_highlight_behind = behind or "hidden"
     gui.project_place_zoom, gui.project_hud_zoom = (size / 100 for size in sizes)
     gui.project_hud_clock = clock
     context.store.config.developer = developer

@@ -116,6 +116,24 @@ pub struct Over {
     /// What is laid over it under the pointer.
     #[serde(default)]
     pub highlight_fill: Option<Color>,
+    /// That before.
+    #[serde(default)]
+    pub idle_highlight_fill: Option<Color>,
+    /// The colour of a thin line around the outline.
+    #[serde(default)]
+    pub highlight_edge: Option<Color>,
+    #[serde(default)]
+    pub highlight_behind: Behind,
+}
+
+/// What shows of a highlight where something else stands in front.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    #[default]
+    Hidden,
+    Fainter,
+    Visible,
 }
 
 /// Something the player can point at.

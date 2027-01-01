@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use common::trusted;
 use rk_script::lint::ProjectNames;
+use rk_script::ui::Behind;
 use rk_script::{Event, Interaction, Registry, Reply, Script, Story, StoryOptions};
 
 const KITCHEN: &str = r#"define e = Character("E")
@@ -360,8 +361,33 @@ label start:
                 (over.highlight, over.highlight_fill),
                 (white, Some([255, 255, 255, 0x38]))
             );
+            assert_eq!(over.idle_highlight_fill, None);
+            assert_eq!(
+                (over.highlight_edge.is_some(), over.highlight_behind),
+                (true, Behind::Hidden)
+            );
         }
         assert_eq!(overs.len(), 3);
         story.reply(Reply::Stop);
     }
+}
+
+#[test]
+fn a_project_has_light_over_things_in_place_of_a_line() {
+    let options = StoryOptions {
+        highlight_look: Some("veil".into()),
+        highlight_behind: Some("fainter".into()),
+        ..StoryOptions::default()
+    };
+    let text = "label start:\n    pick:\n        \"Door\":\n            pass\n";
+    let story = Story::start(script(text), &trusted(), options);
+    let Some(Event::Interact { ui, .. }) = story.next_event() else {
+        panic!("no screen")
+    };
+    let over = ui.screens[0].children.iter().find_map(|n| n.over.as_ref()).unwrap();
+    assert_eq!((over.idle_highlight, over.highlight), (None, None));
+    assert_eq!(over.idle_highlight_fill, Some([255, 255, 255, 0x29]));
+    assert_eq!(over.highlight_fill, Some([255, 255, 255, 0x5c]));
+    assert_eq!(over.highlight_behind, Behind::Fainter);
+    story.reply(Reply::Stop);
 }

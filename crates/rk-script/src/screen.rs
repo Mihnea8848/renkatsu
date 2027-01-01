@@ -298,7 +298,7 @@ fn elements() -> &'static HashMap<&'static str, Spec> {
                 &[BOX],
                 &[],
             ),
-            Spec::element("hotspot", 1, Many, &[BUTTON_WORDS, "highlight idle_highlight highlight_fill"], &[WINDOW, BUTTON], &[]),
+            Spec::element("hotspot", 1, Many, &[BUTTON_WORDS, "highlight idle_highlight highlight_fill idle_highlight_fill highlight_edge highlight_behind"], &[WINDOW, BUTTON], &[]),
             Spec::element("hotbar", 1, None, &["adjustment range value"], &[BAR], &[]),
             Spec::new("transform", 0, One, &["at id", ALWAYS], &[TRANSFORM], &[]),
             Spec::new("add", 1, None, &["at id alt", ALWAYS], &[TRANSFORM], &[]),

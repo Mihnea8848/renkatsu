@@ -25,6 +25,13 @@ pub const MARKS: &[&str] = &["round sticker", "speech bubble", "slanted tag", "c
 /// characters. Each is one of [`crate::pick::HIGHLIGHTS`].
 pub const HIGHLIGHTS: [&str; 2] = ["always", "hover"];
 
+/// How that looks: a line around it, or light over it. The first is the
+/// usual one.
+pub const HIGHLIGHT_LOOKS: &[&str] = &["sticker", "veil"];
+
+/// What shows of it behind other things ([`crate::ui::Behind`]).
+pub const BEHIND: &[&str] = &["hidden", "fainter", "visible"];
+
 /// How the places on a map look, the first being the usual one.
 pub const PLACES: &[&str] = &["banner", "pill", "sticker", "outline"];
 

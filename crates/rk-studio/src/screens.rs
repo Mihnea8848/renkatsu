@@ -23,7 +23,7 @@ use egui::{
     Align, Color32, CornerRadius, FontFamily, FontId, Galley, Key, Modifiers, Painter, Pos2, Rect, Stroke, StrokeKind,
     TextureHandle, Vec2,
 };
-use rk_script::ui::{Color, Fit, KeyAction, Kind, Length, Node, Over, Scrollbar, Style, Thing};
+use rk_script::ui::{Behind, Color, Fit, KeyAction, Kind, Length, Node, Over, Scrollbar, Style, Thing};
 use rk_script::Ui;
 
 use crate::pointing::Spots;
@@ -86,7 +86,10 @@ pub struct Screens {
 pub struct Outlined {
     pub thing: Thing,
     pub line: Color,
+    /// The colour of the thin line around that one.
+    pub edge: Color,
     pub fill: Color,
+    pub behind: Behind,
 }
 
 impl Outlined {
@@ -98,11 +101,16 @@ impl Outlined {
             std::array::from_fn(|i| egui::lerp(f32::from(from[i])..=f32::from(to[i]), t).round() as u8)
         };
         let line: Color = mix(over.idle_highlight, over.highlight);
-        let fill: Color = mix(None, over.highlight_fill);
+        let fill: Color = mix(over.idle_highlight_fill, over.highlight_fill);
+        // It comes and goes with the line.
+        let [r, g, b, a] = over.highlight_edge.unwrap_or_default();
+        let edge = [r, g, b, (u16::from(a) * u16::from(line[3]) / 255) as u8];
         (line[3] > 0 || fill[3] > 0).then(|| Outlined {
             thing: over.thing.clone(),
             line,
+            edge,
             fill,
+            behind: over.highlight_behind,
         })
     }
 }
@@ -2757,6 +2765,9 @@ mod tests {
                     highlight: Some([255, 0, 0, 255]),
                     idle_highlight: (name == "Desk").then_some([0, 0, 255, 255]),
                     highlight_fill: Some([255, 255, 255, 100]),
+                    idle_highlight_fill: None,
+                    highlight_edge: None,
+                    highlight_behind: Behind::Hidden,
                 }),
                 children: vec![mark],
                 ..block(0, 0, Some(action))
@@ -2771,7 +2782,13 @@ mod tests {
         game.spots = Spots::of(found.to_vec(), None);
         // In its box, but not on it.
         assert_eq!(game.click(450.0, 600.0), Some(Answer::GoOn));
-        let outlined = |thing: Thing, line, fill| Outlined { thing, line, fill };
+        let outlined = |thing: Thing, line, fill| Outlined {
+            thing,
+            line,
+            edge: [0; 4],
+            fill,
+            behind: Behind::Hidden,
+        };
         let idle = outlined(thing("Desk"), [0, 0, 255, 255], [255, 255, 255, 0]);
         assert_eq!(game.screens.outlined, std::slice::from_ref(&idle));
         // On its mark, over its top. That of the desk stays on the screen.

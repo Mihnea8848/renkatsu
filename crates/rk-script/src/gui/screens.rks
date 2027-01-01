@@ -1276,7 +1276,10 @@ screen pick(items):
         hotspot i:
             idle_highlight (gui.highlight_color if i.highlight == "always" else None)
             highlight (gui.highlight_color if i.highlight != "never" else None)
+            idle_highlight_fill (gui.highlight_idle_fill if i.highlight == "always" else None)
             highlight_fill (gui.highlight_fill if i.highlight != "never" else None)
+            highlight_edge gui.highlight_edge_color
+            highlight_behind gui.highlight_behind
             action i.action
             use expression "mark_" + gui.mark_look.split()[-1] pass (i=i, c=Color(i.color))
 

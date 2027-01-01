@@ -11,7 +11,7 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Style, TextStyle, 
 
 /// The family of the semibold cut of the interface font.
 pub const SEMIBOLD: &str = "semibold";
-/// The family of the icon font, and of its filled icons.
+/// The family of the icon font.
 pub const ICONS: &str = "phosphor";
 /// That of its filled icons.
 pub const FILLED: &str = "phosphor-fill";

@@ -127,9 +127,6 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
-/// One line of text from `pos` (its left end, centred on it vertically),
-/// cut short with an ellipsis where it would pass `room` points. Returns
-/// where it was drawn.
 /// Scrolls a list to its chosen item at `rect`: at once to the middle when
 /// the list opens, and as far as needed when another one is chosen.
 pub fn follow(ui: &Ui, id: Id, chosen: &str, rect: Rect) {
@@ -154,6 +151,9 @@ pub fn follow(ui: &Ui, id: Id, chosen: &str, rect: Rect) {
     ui.data_mut(|d| d.insert_temp(id, Seen { opened, last, chosen }));
 }
 
+/// One line of text from `pos` (its left end, centred on it vertically),
+/// cut short with an ellipsis where it would pass `room` points. Returns
+/// where it was drawn.
 pub fn elided_text(p: &Painter, pos: Pos2, text: &str, font: FontId, color: Color32, room: f32) -> Rect {
     if room < 1.0 {
         return Rect::from_min_size(pos, Vec2::ZERO);

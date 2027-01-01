@@ -276,8 +276,8 @@ impl StorySound {
             return;
         }
         let (send, answer) = channel();
-        let (path, name) = (self.root.join(file), file.to_owned());
-        std::thread::spawn(move || drop(send.send(read(&path, &name))));
+        let (root, name) = (self.root.clone(), file.to_owned());
+        std::thread::spawn(move || drop(send.send(read(&root, &name))));
         self.files.insert(file.to_owned(), Load::Pending(answer));
     }
 
@@ -391,10 +391,9 @@ impl Line {
     }
 }
 
-fn read(path: &Path, file: &str) -> Result<Sound, String> {
-    if !crate::project::stays_inside(file) {
-        return Err(format!("The sound '{file}' is not in the project."));
-    }
+fn read(root: &Path, file: &str) -> Result<Sound, String> {
+    let path = crate::project::file_inside(root, file);
+    let path = path.ok_or_else(|| format!("The sound '{file}' is not in the project."))?;
     if !path.is_file() {
         return Err(format!("The project has no sound file '{file}'."));
     }
@@ -615,6 +614,26 @@ mod tests {
         rig.audio.set_enabled(false);
         rig.sound.tick(&mut rig.audio, &rig.volumes, false, true);
         assert_eq!(rig.play(0.5), 0.125);
+    }
+
+    #[test]
+    fn only_files_of_the_project_are_read() {
+        let rig = Rig::new("inside");
+        let outside = rig.root.with_extension("outside.wav");
+        std::fs::copy(rig.root.join("low.wav"), &outside).unwrap();
+        let up = format!("../{}", outside.file_name().unwrap().to_string_lossy());
+        let mut wrong = vec![up, outside.to_string_lossy().into_owned()];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, rig.root.join("link.wav")).unwrap();
+            wrong.push("link.wav".to_owned());
+        }
+        for file in wrong {
+            let why = read(&rig.root, &file).err().unwrap();
+            assert_eq!(why, format!("The sound '{file}' is not in the project."));
+        }
+        assert!(read(&rig.root, "./low.wav").is_ok());
+        std::fs::remove_file(outside).unwrap();
     }
 
     #[test]

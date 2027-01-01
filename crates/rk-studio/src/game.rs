@@ -17,7 +17,7 @@ use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2
 use egui_phosphor::regular as icon;
 use rk_script::stage::Daytime;
 use rk_script::transition::{Change, Layer};
-use rk_script::ui::Thing;
+use rk_script::ui::{Behind, Thing};
 use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
 
 use crate::camera::ViewCamera;
@@ -226,7 +226,7 @@ impl Game {
         let Some(waiting) = &self.waiting else {
             return Vec::new();
         };
-        let width = OUTLINE * crate::screens::unit(&waiting.ui, screen) * ppp;
+        let unit = crate::screens::unit(&waiting.ui, screen) * ppp;
         let mut all: Vec<crate::live::Outline> = Vec::new();
         for o in &self.screens.outlined {
             let found = match &o.thing {
@@ -237,14 +237,23 @@ impl Game {
             let Some(id) = found.filter(|id| scene.shown(*id)) else {
                 continue;
             };
-            let [color, fill] = [o.line, o.fill].map(|c| c.map(|v| f32::from(v) / 255.0));
-            match all.iter_mut().find(|a| a.color == color && a.fill == fill) {
+            let [color, edge, fill] = [o.line, o.edge, o.fill].map(|c| c.map(|v| f32::from(v) / 255.0));
+            let behind = match o.behind {
+                Behind::Hidden => 0.0,
+                Behind::Fainter => 0.35,
+                Behind::Visible => 1.0,
+            };
+            let same = |a: &crate::live::Outline| (a.color, a.edge, a.fill, a.behind) == (color, edge, fill, behind);
+            match all.iter_mut().find(|a| same(a)) {
                 Some(same) => same.objects.push(id),
                 None => all.push(crate::live::Outline {
                     objects: vec![id],
                     color,
+                    edge,
                     fill,
-                    width,
+                    width: OUTLINE * unit,
+                    edge_width: EDGE * unit,
+                    behind,
                     in_game: true,
                 }),
             }
@@ -1538,7 +1547,8 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
 
 /// How wide the outline of what is pointed at is, in pixels of the game's
 /// own screen.
-const OUTLINE: f32 = 4.0;
+const OUTLINE: f32 = 5.5;
+const EDGE: f32 = 3.0;
 
 /// Seconds the old picture waits for the new scene before the game says
 /// that it loads.
@@ -1609,8 +1619,10 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
             Thing::Tag(tag) => Some(crate::pictures::Outline {
                 tag: tag.clone(),
                 color: faded(o.line),
+                edge: faded(o.edge),
                 fill: faded(o.fill),
                 width: OUTLINE,
+                edge_width: EDGE,
             }),
             _ => None,
         });

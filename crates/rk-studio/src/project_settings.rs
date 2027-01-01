@@ -149,15 +149,25 @@ fn about(name: &str) -> Option<Hint> {
             "The look of what marks a place or a character the player can pick.",
         )
         .fact("Default", capital(&d.marks)),
-        "Highlight objects" => hint(
+        "Highlight" => hint(
             icon::SELECTION,
-            "When things the player can pick are outlined in white: always, only under the pointer, or never. A hotspot can have its own choice in Properties.",
+            "How what the player can pick stands out: with a line around it, or with light over it.",
+        )
+        .fact("Default", capital(&d.highlight_look)),
+        "Behind things" => hint(
+            icon::STACK,
+            "What shows of a highlight where something else stands in front: nothing, a faint part, or all of it.",
+        )
+        .fact("Default", capital(&d.highlight_behind)),
+        "Highlight objects" => hint(
+            icon::CUBE,
+            "When things the player can pick are highlighted: always, only under the pointer, or never. A hotspot can have its own choice in Properties.",
         )
         .fact("Default", capital(&d.highlights[0]))
         .fact("Script", "highlight always"),
         "Highlight characters" => hint(
             icon::USER,
-            "When characters the player can pick are outlined in white: always, only under the pointer, or never.",
+            "When characters the player can pick are highlighted: always, only under the pointer, or never.",
         )
         .fact("Default", capital(&d.highlights[1]))
         .fact("Script", "highlight never"),
@@ -356,6 +366,14 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             sub(ui, k, "Interaction");
             ruled(ui, k, "Marks", None, |ui, rect| {
                 named_field(ui, k, rect, id.with("marks"), &mut game.marks, rk_script::gui::MARKS);
+            });
+            ruled(ui, k, "Highlight", None, |ui, rect| {
+                let looks = rk_script::gui::HIGHLIGHT_LOOKS;
+                named_field(ui, k, rect, id.with("highlight"), &mut game.highlight_look, looks);
+            });
+            ruled(ui, k, "Behind things", None, |ui, rect| {
+                let behind = rk_script::gui::BEHIND;
+                named_field(ui, k, rect, id.with("behind"), &mut game.highlight_behind, behind);
             });
             for (name, chosen) in ["Highlight objects", "Highlight characters"]
                 .iter()

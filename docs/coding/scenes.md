@@ -120,14 +120,19 @@ is
 
 Text and icons turn white or black by what shows better on that colour.
 
-What can be clicked is outlined in white, and lighter under the pointer.
-Furniture is found by itself: a hotspot's box outlines what is mostly in it,
-so a box a little larger than a shelf outlines the shelf with its books. A box
-on a part of something, such as a door that is one with its wall, outlines
-that part. Highlight tells when the outline shows: always, only under the
-pointer, or never. Things start with always and characters with hover, which
-Project Settings, User Interface changes for the whole game, Properties for
-one hotspot and the script for one line:
+What can be clicked is highlighted in its own shape, and lighter under the
+pointer. Project Settings, User Interface has two looks for it: Sticker is a
+white line around it, Veil is light over it. Behind things tells what shows
+where something else stands in front: Hidden, Fainter or Visible.
+
+Furniture is found by itself: a hotspot's box highlights what is mostly in it,
+so a box a little larger than a shelf takes the shelf with its books. A box
+on a part of something, such as a door that is one with its wall, takes that
+part.
+
+Things are highlighted always and characters only under the pointer. Project
+Settings changes that for the whole game, Properties for one hotspot, and the
+script for one line:
 
 ```renpy
 label corridor:
@@ -138,7 +143,9 @@ label corridor:
             "It rains."
 ```
 
-The colours are `gui.highlight_color` and `gui.highlight_fill`. A screen named `pick` takes the place of the built-in one.
+The colours are `gui.highlight_color` and `gui.highlight_edge_color` for the
+line, and `gui.highlight_fill` and `gui.highlight_idle_fill` for the light
+under the pointer and before. A screen named `pick` takes the place of the built-in one.
 
 ## The clock
 

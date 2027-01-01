@@ -66,10 +66,13 @@ pub struct Outline {
     pub tag: String,
     /// As the screen shows it, times its opacity.
     pub color: [f32; 4],
+    /// That of a second line around the first.
+    pub edge: [f32; 4],
     /// What is laid over them, in the same way.
     pub fill: [f32; 4],
     /// In pixels of the game's own screen.
     pub width: f32,
+    pub edge_width: f32,
 }
 
 /// Where a tag's pictures are, in pixels.
@@ -291,10 +294,16 @@ impl Outline {
         let pieces = || sheet.pieces.iter().filter(|p| own(p));
         let over: Vec<_> = pieces().map(|p| copy(p, Vec2::ZERO, self.fill)).collect();
         let mut copies = Vec::new();
-        for piece in pieces() {
-            for way in 0..WAYS {
-                let by = Vec2::from_angle(way as f32 / WAYS as f32 * std::f32::consts::TAU) * self.width;
-                copies.push(copy(piece, by, self.color));
+        let reach = self.width + self.edge_width;
+        for (color, width) in [(self.edge, reach), (self.color, self.width)] {
+            if color[3] == 0.0 {
+                continue;
+            }
+            for piece in pieces() {
+                for way in 0..WAYS {
+                    let by = Vec2::from_angle(way as f32 / WAYS as f32 * std::f32::consts::TAU) * width;
+                    copies.push(copy(piece, by, color));
+                }
             }
         }
         sheet.pieces.splice(top + 1..top + 1, over);

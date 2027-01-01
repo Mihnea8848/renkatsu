@@ -236,6 +236,16 @@ impl Changes {
         });
     }
 
+    /// Gives lights the values that those they are copies of have in `from`.
+    fn copy_lights(&mut self, from: &Changes, copies: &[(ObjectId, ObjectId)]) {
+        for (old, new) in copies {
+            if let Some(values) = from.lights.get(&old.0.to_string()) {
+                self.lights.insert(new.0.to_string(), values.clone());
+            }
+        }
+        copy_lights(&mut self.at, &from.at, copies);
+    }
+
     /// Forgets the lights that are not `there`.
     pub(crate) fn keep_lights(&mut self, there: &dyn Fn(&str) -> bool) {
         self.lights.retain(|id, _| there(id));
@@ -709,15 +719,16 @@ pub fn rename_inside(project: &Project, old: &str, new: &str) -> Result<()> {
 }
 
 /// Writes files of times of day in the project at `root`, and moves those
-/// to delete to its trash.
-pub fn write_all(root: &Path, files: &[(String, Option<Changes>)]) -> Result<()> {
-    for (file, changes) in files {
+/// to delete to its trash. Gives why some were not written, which does not
+/// keep the others from it.
+pub fn write_all(root: &Path, files: &[(String, Option<Changes>)]) -> Vec<String> {
+    let one = |file: &str, changes: &Option<Changes>| -> Result<()> {
         let path = root.join(file);
         let Some(changes) = changes else {
             if path.exists() {
                 crate::content::to_trash(root, file)?;
             }
-            continue;
+            return Ok(());
         };
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -726,9 +737,13 @@ pub fn write_all(root: &Path, files: &[(String, Option<Changes>)]) -> Result<()>
         if path.exists() {
             read(&path)?;
         }
-        write(&path, changes)?;
-    }
-    Ok(())
+        write(&path, changes)
+    };
+    let wrong = |(file, changes): &(String, Option<Changes>)| {
+        let why = one(file, changes).err()?;
+        Some(format!("{file} was not saved and stays as it is: {why:#}"))
+    };
+    files.iter().filter_map(wrong).collect()
 }
 
 /// An object at the time that shows. The scene itself stays as it was
@@ -918,6 +933,17 @@ impl Document {
         }
     }
 
+    /// Shows none that is not there any more.
+    pub(crate) fn unpick_gone(&mut self) {
+        for category in Category::ALL {
+            let places = [&self.times.lights, &self.times.project, &self.scene().daytimes];
+            let gone = |name: &str| places.iter().all(|p| find(p, name).is_none());
+            if self.times.picked(category).is_some_and(gone) {
+                self.times.pick(category, None);
+            }
+        }
+    }
+
     /// Deletes what the project and the open scene have for a time.
     pub fn delete_daytime(&mut self, name: &str) {
         self.end_gesture();
@@ -944,10 +970,13 @@ impl Document {
                 }
                 continue;
             }
-            // This scene is one of all the scenes.
-            for part in [None, at.as_deref()] {
-                if let Some(own) = own.part_mut(part).values_mut(object) {
-                    own.remove(&field);
+            // This scene is one of all the scenes. Its own value for all
+            // day lies over theirs for a time, and is for the others still.
+            let all_day = at.is_some() && own.sets(object, &field);
+            if let Some(own) = own.part_mut(at.as_deref()).values_mut(object) {
+                match all_day {
+                    true => drop(own.insert(field.clone(), value.clone())),
+                    false => drop(own.remove(&field)),
                 }
             }
             let all = entry(&mut self.times.project, &name).part_mut(at.as_deref());
@@ -971,6 +1000,22 @@ struct Target {
 
 pub fn find<'a>(times: &'a BTreeMap<String, Changes>, name: &str) -> Option<&'a Changes> {
     times.iter().find(|(n, _)| same(n, name)).map(|(_, c)| c)
+}
+
+/// As `Changes::copy_lights`, at each of the times.
+pub(crate) fn copy_lights(
+    times: &mut BTreeMap<String, Changes>,
+    from: &BTreeMap<String, Changes>,
+    copies: &[(ObjectId, ObjectId)],
+) {
+    for (name, from) in from {
+        let was = find(times, name).cloned().unwrap_or_default();
+        let mut own = was.clone();
+        own.copy_lights(from, copies);
+        if own != was {
+            *entry(times, name) = own;
+        }
+    }
 }
 
 /// The changes of a time, by the name it has there already.
@@ -1300,6 +1345,43 @@ mod tests {
         doc.edit_shown(&before, edited, held);
     }
 
+    #[test]
+    fn a_copied_light_keeps_its_values() {
+        let (mut doc, _, light) = at_dusk();
+        let text = format!(
+            "[lights.{0}]\nintensity = 0.3\n[at.Dusk.lights.{0}]\non = false",
+            light.0
+        );
+        doc.daytimes_mut().insert("Rain".into(), changes(&text));
+        let copied = doc.copy(light);
+        let twin = doc.duplicate(light).unwrap();
+        // Another scene, which has an object of the same number.
+        let mut other = Document::new(Scene::new());
+        let pasted = other.paste(&copied).unwrap();
+        assert_ne!(pasted, light);
+        for (doc, id) in [(&doc, twin), (&other, pasted)] {
+            let rain = &doc.scene().daytimes["Rain"];
+            assert_eq!(rain.lights[&id.0.to_string()]["intensity"].as_float(), Some(0.3));
+            assert_eq!(rain.at["Dusk"].lights[&id.0.to_string()]["on"].as_bool(), Some(false));
+        }
+        assert_eq!(other.scene().daytimes["Rain"].lights.len(), 1);
+        assert_eq!(other.scene().daytimes.len(), 1);
+    }
+
+    #[test]
+    fn an_edit_for_one_time_leaves_the_others() {
+        let (mut doc, map) = in_the_rain();
+        let own = changes("[map]\nlight_intensity = 0.6");
+        doc.daytimes_mut().insert("Rain".into(), own.clone());
+        (doc.times.here, doc.times.only_now) = (false, true);
+        doc.times.pick(Category::Weather, Some("Rain".into()));
+        set_map(&mut doc, map, false, |light, _| *light = 0.1);
+        assert_eq!(intensity(&doc.shown(map).unwrap()), 0.1);
+        assert_eq!(doc.scene().daytimes["Rain"].groups, own.groups);
+        doc.times.chosen = Some("Dawn".into());
+        assert_eq!(intensity(&doc.shown(map).unwrap()), 0.6);
+    }
+
     /// The scene at dusk, with a rain that is darker then, and a blackout.
     fn in_the_rain() -> (Document, ObjectId) {
         let (mut doc, map, _) = at_dusk();
@@ -1430,7 +1512,8 @@ mod tests {
         assert_eq!(doc.edited_slot().unwrap().at, Some("dusk"));
         set_map(&mut doc, map, false, |light, _| *light = 0.3);
         assert_eq!(intensity(&doc.shown(map).unwrap()), 0.3);
-        assert!(doc.scene().daytimes.is_empty());
+        assert_eq!(at(&doc, Some("dusk")), (0.3, 0.3, [Own; 2]));
+        assert_eq!(at(&doc, None).1, 0.6, "at other times it stays");
     }
 
     #[test]
@@ -1686,7 +1769,7 @@ mod tests {
         assert_eq!(doc.times.as_saved().project["Dusk"], file("Dusk", "0.9").changes);
 
         let root = std::env::temp_dir().join(format!("renkatsu-daytimes-write-{}", std::process::id()));
-        write_all(&root, &doc.times.unsaved()).unwrap();
+        assert!(write_all(&root, &doc.times.unsaved()).is_empty());
         assert_eq!(
             read(&root.join("Times of Day/Dusk.rkdaytime")).unwrap(),
             doc.times.project["Dusk"]
@@ -1903,7 +1986,7 @@ mod tests {
         let wrong = studio.refresh(&project, &mut doc);
         assert_eq!(doc.times.project.len(), 1);
         let noon = [("Times of Day/Noon.rkdaytime".to_owned(), Some(dusk.clone()))];
-        assert!(write_all(&root, &noon).is_err(), "what can not be read stays");
+        assert_eq!(write_all(&root, &noon).len(), 1, "what can not be read stays");
         assert!(wrong.iter().any(|w| w.contains("Noon.rkdaytime")), "{wrong:?}");
 
         let (mut scene, _, light) = scene();

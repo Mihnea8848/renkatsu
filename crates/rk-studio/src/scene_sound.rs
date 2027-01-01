@@ -464,9 +464,10 @@ fn job(st: &mut State, source: &SoundSource) -> Option<Job> {
             if st.project.is_none() {
                 return None;
             }
-            let path = st.project.root.join(rel);
+            let path = crate::project::file_inside(&st.project.root, rel);
             let rel = rel.clone();
             Some(Box::new(move || {
+                let path = path.ok_or_else(|| format!("The sound '{rel}' is not in the project."))?;
                 let bytes = std::fs::read(&path).map_err(|e| format!("The sound {rel} could not be read: {e}"))?;
                 rk_audio::decode(&bytes).map_err(|e| format!("The sound {rel} could not be read: {e}"))
             }))
@@ -505,8 +506,8 @@ pub fn seconds(st: &mut State, source: &SoundSource) -> Option<f32> {
             };
             st.cues.clips.seconds(&game, &clip)
         }
-        SoundSource::File(rel) => std::fs::read(st.project.root.join(rel))
-            .ok()
+        SoundSource::File(rel) => crate::project::file_inside(&st.project.root, rel)
+            .and_then(|path| std::fs::read(path).ok())
             .and_then(|b| file_seconds(&b)),
     };
     st.scene_sound.lengths.insert(key, found);

@@ -3088,6 +3088,15 @@ impl Renderer {
                     }
                     outline.draw_shapes(&self.device, &mut pass, view_proj, &h.shapes);
                 }
+                // Cloth and hair leave the box their files give them.
+                let loose = glam::Vec3::splat(0.5);
+                let boxed = |i: &usize| {
+                    let [low, high] = draws.get(*i)?.bounds?.map(glam::Vec3::from);
+                    Some(highlight::Box3(low - loose, high + loose))
+                };
+                let on_map = !h.map_objects.is_empty() || !h.map_copies.is_empty();
+                let (near, far) = camera.clip_planes();
+                let others = (!on_map).then(|| h.draws.iter().map(boxed).collect()).flatten();
                 outline.paint(
                     &self.device,
                     &mut encoder,
@@ -3095,6 +3104,8 @@ impl Renderer {
                     &targets.depth_texture,
                     target_view,
                     h,
+                    (view_proj, near, far),
+                    others,
                 );
                 self.highlight = Some(outline);
             }

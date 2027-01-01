@@ -588,7 +588,7 @@ pub struct State {
     /// and whether it was cut.
     pub clipboard: Option<(String, bool)>,
     /// The objects that were copied in the Outliner.
-    pub scene_clipboard: Vec<crate::scene::Object>,
+    pub scene_clipboard: crate::scene::Copied,
     /// The window that imports animations, while it shows.
     pub importer: Option<crate::anim_import::Importer>,
     /// An H position dropped on a character, while a list asks who plays
@@ -1236,7 +1236,7 @@ impl State {
             renaming_in_tree: false,
             focus: crate::panels::Panel::Viewport,
             clipboard: None,
-            scene_clipboard: Vec::new(),
+            scene_clipboard: Default::default(),
             importer: None,
             pair_pick: None,
             log: Log::new(),
@@ -1776,8 +1776,8 @@ impl State {
             return false;
         }
         let times = self.doc.times.unsaved();
-        let written = crate::daytimes::write_all(&self.project.root, &times);
-        match written.and_then(|()| self.project.save_scene(self.doc.scene())) {
+        let wrong = crate::daytimes::write_all(&self.project.root, &times);
+        match self.project.save_scene(self.doc.scene()) {
             Ok(()) => {
                 if !times.is_empty() {
                     self.read_daytimes();
@@ -1786,9 +1786,14 @@ impl State {
                 self.scene_pictures.clear();
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
-                self.say("Saved");
+                let all = wrong.is_empty();
+                match all {
+                    true => self.say("Saved"),
+                    false => self.say_wrong("Saved, but not every time of day"),
+                }
+                wrong.into_iter().for_each(|w| self.log.error(w));
                 self.take_picture();
-                true
+                all
             }
             Err(e) => {
                 self.log.error(format!("The project could not be saved: {e:#}"));
@@ -1935,7 +1940,7 @@ impl State {
                 if added.character_scene.as_ref() == Some(first) {
                     self.add_default_character(DEFAULT_NAME, true);
                 }
-                self.bring(&template);
+                self.bring(&template, added.maps);
             }
             Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
         }
@@ -2180,7 +2185,7 @@ impl State {
         self.folder_forward.clear();
         self.content_renaming = None;
         self.clipboard = None;
-        self.scene_clipboard.clear();
+        self.scene_clipboard = Default::default();
         self.importer = None;
         self.playback = Playback::Stopped;
         self.clock = 0.0;
@@ -2285,21 +2290,21 @@ impl State {
             live.view_from(&camera);
         }
         self.start_fresh(start.is_some() && added.character_scene == start);
-        self.bring(&template);
+        self.bring(&template, added.maps);
         self.begin_opening();
         Ok(())
     }
 
     /// Brings in what the story of a template needs, as far as it is there:
     /// its character and the maps of its scenes.
-    fn bring(&mut self, template: &crate::templates::Template) {
+    fn bring(&mut self, template: &crate::templates::Template, maps: Vec<crate::templates::TemplateMap>) {
         if let Some(name) = &template.character {
             let card = format!("{}/{name}.png", project::CHARACTERS);
             if !self.project.root.join(card).is_file() {
                 self.add_default_character(name, false);
             }
         }
-        self.scenery = template.maps.clone();
+        self.scenery = maps;
         if self.scripted {
             self.furnish();
         }
@@ -2417,9 +2422,9 @@ impl State {
         if self.scripted {
             let mut copy = self.project.copy_to(root, name)?;
             write_scripts(&copy, &edits)?;
-            crate::daytimes::write_all(&copy.root, &times)?;
+            let wrong = crate::daytimes::write_all(&copy.root, &times);
             copy.save_scene(&scene)?;
-            self.saved_as(copy, scene);
+            self.saved_as(copy, scene, wrong);
             return Ok(());
         }
         // The copy can be large: the window waits for it with a bar.
@@ -2432,12 +2437,12 @@ impl State {
                 p.step(&root.display().to_string());
                 let mut copy = project.copy_to(&root, &name)?;
                 write_scripts(&copy, &edits)?;
-                crate::daytimes::write_all(&copy.root, &times)?;
+                let wrong = crate::daytimes::write_all(&copy.root, &times);
                 copy.save_scene(&scene)?;
-                Ok((copy, scene))
+                Ok((copy, scene, wrong))
             },
             |st: &mut State, result| match result {
-                Ok((copy, scene)) => st.saved_as(copy, scene),
+                Ok((copy, scene, wrong)) => st.saved_as(copy, scene, wrong),
                 Err(e) => st.log.error(format!("The copy could not be saved: {e:#}")),
             },
         );
@@ -2445,7 +2450,8 @@ impl State {
     }
 
     /// Goes on in the copy a Save as made.
-    fn saved_as(&mut self, copy: Project, scene: Scene) {
+    fn saved_as(&mut self, copy: Project, scene: Scene, wrong: Vec<String>) {
+        wrong.into_iter().for_each(|w| self.log.error(w));
         self.log
             .info(format!("Saved {} in {}", copy.file.name, copy.root.display()));
         let selected = self.doc.selected;
@@ -4817,7 +4823,7 @@ mod tests {
         );
         st.run(Command::Cut);
         assert_eq!(names(&st).len(), start.len() + 3);
-        assert_eq!(st.scene_clipboard.len(), 3);
+        assert_eq!(st.scene_clipboard.objects.len(), 3);
         // Focus asks the viewport for the selection.
         st.doc.selected = Some(camera);
         st.focus_pending = None;

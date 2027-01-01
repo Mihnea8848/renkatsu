@@ -188,7 +188,6 @@ pub fn height(k: &Look) -> f32 {
     ROWS * (k.field() + 8.0) + 12.0
 }
 
-/// A row's control rectangle at `y`, its name painted.
 /// What the values of a map do.
 pub(crate) fn about(name: &str) -> Option<Hint> {
     let hint = |sign, text| Hint::new(sign, name, text);
@@ -246,6 +245,7 @@ pub(crate) fn about(name: &str) -> Option<Hint> {
     })
 }
 
+/// A row's control rectangle at `y`, its name painted.
 fn row(ui: &Ui, k: &Look, area: Rect, y: &mut f32, name: &str) -> Rect {
     let h = k.field() + 8.0;
     let line = Rect::from_min_size(Pos2::new(area.left(), *y), Vec2::new(area.width(), h));

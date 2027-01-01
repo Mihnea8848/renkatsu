@@ -38,6 +38,12 @@ def warn(message):
         print(message)
 
 
+# What a hotspot over a thing of the scene is highlighted with, as
+# crate::ui::Over has it.
+HIGHLIGHT_COLORS = ("highlight", "idle_highlight", "highlight_fill", "idle_highlight_fill", "highlight_edge")
+BEHIND = ("hidden", "fainter", "visible")
+
+
 class Code(object):
     """Python text from a script, compiled when first needed."""
 
@@ -868,12 +874,15 @@ class Builder(object):
         return node
 
     def make_hotspot(self, name, args, words, block, scope):
-        colors = {word: words.pop(word, None) for word in ("highlight", "idle_highlight", "highlight_fill")}
+        colors = {word: words.pop(word, None) for word in HIGHLIGHT_COLORS}
+        behind = words.pop("highlight_behind", "hidden")
+        if behind not in BEHIND:
+            raise ValueError("There is no highlight_behind %r. It is one of: %s." % (behind, ", ".join(BEHIND)))
         if not hasattr(args[0], "thing"):
             words["area"] = tuple(args[0])
             return self.make_button(name, args, words, block, scope)
         node = self.make_button(name, args, words, block, scope)
-        node["over"] = {"thing": args[0].thing()}
+        node["over"] = {"thing": args[0].thing(), "highlight_behind": behind}
         node["over"].update((word, _color(color)) for word, color in colors.items() if color is not None)
         return node
 

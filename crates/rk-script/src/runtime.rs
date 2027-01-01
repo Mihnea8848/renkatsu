@@ -340,6 +340,10 @@ pub struct StoryOptions {
     pub marks: Option<String>,
     /// When they are outlined, as [`crate::gui::HIGHLIGHTS`] has it.
     pub highlights: Option<[String; 2]>,
+    /// How that looks, one of [`crate::gui::HIGHLIGHT_LOOKS`], and what shows
+    /// of it behind other things, one of [`crate::gui::BEHIND`].
+    pub highlight_look: Option<String>,
+    pub highlight_behind: Option<String>,
     /// How places on a map look, one of [`crate::gui::PLACES`].
     pub places: Option<String>,
     /// How large they are, in percent.
@@ -1314,7 +1318,15 @@ impl Runner {
             .map(|f| f.source.to_string())
             .collect();
         let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
-        let look = [&options.theme, &options.accent, &options.marks, &options.places].map(Clone::clone);
+        let look = [
+            &options.theme,
+            &options.accent,
+            &options.marks,
+            &options.places,
+            &options.highlight_look,
+            &options.highlight_behind,
+        ];
+        let look = look.map(Clone::clone);
         let highlights = options.highlights.clone();
         let highlights = highlights.unwrap_or_else(|| crate::gui::HIGHLIGHTS.map(str::to_owned));
         let sizes = [options.place_size, options.hud_size].map(|size| size.unwrap_or(100));

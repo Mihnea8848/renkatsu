@@ -345,6 +345,8 @@ pub struct Added {
     pub scenes: Vec<String>,
     /// The scene the default character goes in.
     pub character_scene: Option<String>,
+    /// The maps of those scenes, by the names these have in the project.
+    pub maps: Vec<TemplateMap>,
     /// Files the project had already, which were kept as they were.
     pub kept: Vec<String>,
 }
@@ -355,6 +357,8 @@ impl Project {
     /// `character` its story goes on without one.
     pub fn add_template(&mut self, template: &Template, character: bool) -> Result<Added> {
         let mut added = Added::default();
+        // The scenes as the template names them, and as they were saved.
+        let mut named: Vec<(String, String)> = Vec::new();
         for (rel, text) in template.files {
             let target = self.root.join(rel);
             if let Some(dir) = target.parent() {
@@ -368,7 +372,7 @@ impl Project {
             };
             std::fs::write(&target, text).with_context(|| format!("writing {rel}"))?;
             if rel.starts_with(SCENES) {
-                added.scenes.push((*rel).to_owned());
+                named.push(((*rel).to_owned(), (*rel).to_owned()));
             }
         }
         if let Some(folder) = &template.folder {
@@ -389,7 +393,7 @@ impl Project {
                 }
                 std::fs::copy(folder.join(&rel), &target).with_context(|| format!("copying {rel}"))?;
                 if rel.starts_with(&format!("{SCENES}/")) && rel.ends_with(&format!(".{SCENE_EXTENSION}")) {
-                    added.scenes.push(rel);
+                    named.push((rel.clone(), rel));
                 }
             }
         }
@@ -399,8 +403,18 @@ impl Project {
             if scene.default_character && added.character_scene.is_none() {
                 added.character_scene = Some(rel.clone());
             }
-            added.scenes.push(rel);
+            named.push((format!("{SCENES}/{}.{SCENE_EXTENSION}", scene.name), rel));
         }
+        // A scene the project had already keeps the map it has.
+        let map = |m: &TemplateMap| {
+            let (_, scene) = named.iter().rev().find(|(name, _)| *name == m.scene)?;
+            Some(TemplateMap {
+                scene: scene.clone(),
+                bundle: m.bundle.clone(),
+            })
+        };
+        added.maps = template.maps.iter().filter_map(map).collect();
+        added.scenes = named.into_iter().map(|(_, rel)| rel).collect();
         Ok(added)
     }
 }
@@ -528,7 +542,22 @@ mod tests {
         std::fs::create_dir_all(folder.join("Story")).unwrap();
         std::fs::write(
             folder.join(MANIFEST),
-            "name = \"Novel\"\nicon = \"book\"\n[[scene]]\nname = \"Room\"\n[game]\nwindow = [1280, 720]\n",
+            r#"name = "Novel"
+icon = "book"
+[[scene]]
+name = "Room"
+[[map]]
+scene = "Scenes/Room.rkscene"
+bundle = "room"
+[[map]]
+scene = "Scenes/Hall.rkscene"
+bundle = "hall"
+[[map]]
+scene = "../Scenes/Room.rkscene"
+bundle = "room"
+[game]
+window = [1280, 720]
+"#,
         )
         .unwrap();
         std::fs::write(folder.join(PREVIEW), b"png").unwrap();
@@ -548,6 +577,12 @@ mod tests {
         assert_eq!(added.scenes, ["Scenes/Room.rkscene"]);
         assert_eq!(added.kept, ["Story/notes.txt"]);
         assert_eq!(added.character_scene, None);
+        // Only its own scenes get a map, by the names they have here.
+        let map = |scene: &str| TemplateMap {
+            scene: scene.to_owned(),
+            bundle: "room".to_owned(),
+        };
+        assert_eq!(added.maps, [map("Scenes/Room.rkscene")]);
         let read = |rel: &str| std::fs::read_to_string(project.root.join(rel)).unwrap();
         assert_eq!(read("Story/notes.txt"), "mine");
         assert_eq!(read("Story/script.rks"), "label start:\n");
@@ -555,6 +590,7 @@ mod tests {
         // Added again, its scene takes a free name and nothing is copied.
         let again = project.add_template(novel, true).unwrap();
         assert_eq!(again.scenes, ["Scenes/Room 2.rkscene"]);
+        assert_eq!(again.maps, [map("Scenes/Room 2.rkscene")]);
         assert_eq!(again.kept, ["Story/notes.txt", "Story/script.rks"]);
         let _ = std::fs::remove_dir_all(&home);
     }

@@ -60,7 +60,9 @@ menu with Move to Weather or Move to Event, in the actions behind its pencil.
 | Sound | A sound that plays over and over behind the scene, and its volume |
 
 Everything else, such as where things stand, is the same all day. What has
-keys on the scene's Timeline follows the Timeline at every time.
+keys on the scene's Timeline follows the Timeline at every time. While a time
+shows, an edit of one of the values above is for the time, with Auto key on too,
+unless the value has keys already.
 
 ## In one scene or in all of them
 

@@ -231,6 +231,8 @@ fn options(project: &Project) -> StoryOptions {
         accent: Some(project.file.game.accent.clone()),
         marks: Some(project.file.game.marks.clone()),
         highlights: Some(project.file.game.highlights.clone()),
+        highlight_look: Some(project.file.game.highlight_look.clone()),
+        highlight_behind: Some(project.file.game.highlight_behind.clone()),
         places: Some(project.file.game.places.clone()),
         place_size: Some(project.file.game.place_size),
         hud_clock: Some(project.file.game.hud_clock),

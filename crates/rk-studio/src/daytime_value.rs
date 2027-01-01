@@ -213,8 +213,12 @@ fn read(kind: Kind, row: &str, value: &Value, sun: [f32; 2]) -> Shown {
                 let light = value.clone().try_into::<MapTime>().unwrap_or_default();
                 MapTime::ALL.iter().position(|t| *t == light).unwrap_or(0)
             }
-            "Filter" => value.as_integer().map_or(0, |f| f as usize + 1),
-            _ => (number(value).unwrap_or(0.0) * (names.len() - 1) as f32).round() as usize,
+            // A file can have a number that is none of them.
+            "Filter" => {
+                let filter = value.as_integer().and_then(|f| usize::try_from(f).ok());
+                filter.filter(|f| *f < names.len() - 1).map_or(0, |f| f + 1)
+            }
+            _ => (number(value).unwrap_or(0.0).clamp(0.0, 1.0) * (names.len() - 1) as f32).round() as usize,
         }),
     }
 }
@@ -421,6 +425,27 @@ mod tests {
     use super::*;
     use crate::daytimes;
     use crate::scene::{Effect, Scene};
+
+    #[test]
+    fn a_choice_a_file_gets_wrong_shows_all_the_same() {
+        let text = |row, kind, value: Value| words(kind, &read(kind, row, &value, [0.0; 2]));
+        for (filter, shows) in [
+            (-1, MAPS_OWN),
+            (0, FILTERS[0]),
+            (16, FILTERS[16]),
+            (17, MAPS_OWN),
+            (i64::MAX, MAPS_OWN),
+        ] {
+            assert_eq!(text("Filter", Kind::Choice(&FILTER), filter.into()), shows, "{filter}");
+        }
+        for (decay, shows) in [(-2.0, DECAY[0]), (2.0, DECAY[DECAY.len() - 1]), (f64::NAN, DECAY[0])] {
+            assert_eq!(
+                text("Filter decay", Kind::Choice(&DECAY), decay.into()),
+                shows,
+                "{decay}"
+            );
+        }
+    }
 
     /// Every row a mark can stand in has a value the window reads, and
     /// writes back as it was.

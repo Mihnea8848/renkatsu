@@ -4519,9 +4519,12 @@ fn effect_rows(ui: &mut Ui, k: &Look, id: Id, look: crate::scene::Look, effect: 
                 number(ui, "Height", height);
                 number(ui, "Start distance", start_distance);
             } else {
-                let mut see = visibility.unwrap_or(1000.0);
+                let was = visibility.unwrap_or(1000.0);
+                let mut see = was;
                 number(ui, "Visibility", &mut see);
-                *visibility = Some(see);
+                if see != was {
+                    *visibility = Some(see);
+                }
                 row(ui, k, "Ground mist", None, |ui, rect| {
                     let mut on = mist.is_some();
                     widgets::checkbox(ui, k, rect, id.with("mist"), &mut on, "");
@@ -4839,6 +4842,33 @@ mod tests {
             pressed: true,
             repeat: false,
             modifiers,
+        }
+    }
+
+    #[test]
+    fn a_fog_that_is_looked_at_stays_as_it_is() {
+        use crate::scene::{Content, Effect};
+        for (visibility, mist) in [
+            (None, None),
+            (None, Some(6.0)),
+            (Some(40.0), None),
+            (Some(40.0), Some(6.0)),
+        ] {
+            let fog = Effect::Fog {
+                color: None,
+                height: 1.0,
+                start_distance: 0.0,
+                visibility,
+                mist,
+            };
+            let mut st = State::new(Project::none(), Scene::new());
+            st.doc.add("Mist", Content::Effect { effect: fog });
+            let was = st.doc.scene().clone();
+            st.doc.clear_history();
+            let mut drawn = Drawn::new();
+            (0..3).for_each(|_| drawn.frame(&mut st, Vec::new()));
+            assert_eq!(*st.doc.scene(), was);
+            assert!(!st.doc.can_undo(), "{visibility:?} {mist:?}");
         }
     }
 

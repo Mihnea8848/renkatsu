@@ -281,7 +281,7 @@ mod tests {
         project.save_scene(&scene).unwrap();
         let first = root.join(&project.file.scene);
         std::fs::copy(&first, first.with_file_name("Other.rkscene")).unwrap();
-        daytimes::write_all(&root, &[("Times of Day/Evenings/Dusk.rkdaytime".to_owned(), Some(own))]).unwrap();
+        daytimes::write_all(&root, &[("Times of Day/Evenings/Dusk.rkdaytime".to_owned(), Some(own))]);
         let mut st = State::new(project, scene);
         st.scripted = true;
         st
@@ -331,6 +331,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_a_newer_renkatsu_stays_and_the_scene_is_saved() {
+        let mut st = state("newer");
+        let file = |st: &State, name: &str| st.project.root.join(format!("Times of Day/{name}.rkdaytime"));
+        for name in ["Dusk", "Night"] {
+            st.doc
+                .edit_daytime(name, false, |c| c.color = Some("#ff0000".to_owned()));
+        }
+        std::fs::write(file(&st, "Evenings/Dusk"), "format = 99\n").unwrap();
+        st.doc.add("Box", crate::scene::Content::Item);
+        assert!(!st.save());
+        assert!(st.log.lines.iter().any(|l| l.2.contains("Evenings/Dusk.rkdaytime")));
+        assert!(read(&st, &st.project.file.scene).contains("\"Box\""));
+        assert_eq!(read(&st, "Times of Day/Evenings/Dusk.rkdaytime"), "format = 99\n");
+        assert!(file(&st, "Night").is_file());
+        assert!(st.dirty(), "what was edited is still there");
+        done(st);
+    }
+
+    #[test]
+    fn a_new_weather_that_is_undone_does_not_show() {
+        let mut st = state("undone");
+        st.doc.times.pick(Category::Time, Some("Dusk".to_owned()));
+        st.new_daytime(Category::Weather, "Drizzle");
+        assert_eq!(st.doc.times.picked(Category::Weather), Some("Drizzle"));
+        st.doc.undo();
+        assert_eq!(st.doc.times.picked(Category::Weather), None);
+        assert_eq!(st.doc.times.picked(Category::Time), Some("Dusk"));
+        done(st);
+    }
+
+    #[test]
     fn a_rename_reaches_what_a_game_put_aside() {
         let mut st = state("rename-play");
         st.doc
@@ -357,8 +388,7 @@ mod tests {
         daytimes::write_all(
             &root,
             &[("Times of Day/Storm.rkdaytime".to_owned(), Some(Changes::default()))],
-        )
-        .unwrap();
+        );
         st.read_daytimes();
         st.rename_daytime(&ctx, "Storm", "Thunder");
         assert_eq!(read(&st, "Story/b.rks"), story("Thunder"));
@@ -372,7 +402,7 @@ mod tests {
         let root = st.project.root.clone();
         let files =
             ["Dwan", "Storm", "Duks"].map(|n| (format!("Times of Day/{n}.rkdaytime"), Some(Changes::default())));
-        daytimes::write_all(&root, &files).unwrap();
+        daytimes::write_all(&root, &files);
         // Dusk has its own file already.
         assert_eq!(
             st.daytimes.refresh(&st.project, &mut st.doc),
@@ -785,7 +815,7 @@ mod tests {
         let files: Vec<_> = (0..60)
             .map(|i| (format!("Times of Day/Time {i}.rkdaytime"), Some(Changes::default())))
             .collect();
-        daytimes::write_all(&st.project.root, &files).unwrap();
+        daytimes::write_all(&st.project.root, &files);
         let map = st.doc.add(
             "Map",
             crate::scene::Content::map(Default::default(), Default::default()),
