@@ -3100,9 +3100,11 @@ impl Renderer {
                 outline.paint(
                     &self.device,
                     &mut encoder,
-                    &targets.highlight,
-                    &targets.depth_texture,
-                    target_view,
+                    highlight::Views {
+                        mask: &targets.highlight,
+                        scene: &targets.depth_texture,
+                        target: target_view,
+                    },
                     h,
                     (view_proj, near, far),
                     others,

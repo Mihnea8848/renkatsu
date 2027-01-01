@@ -62,6 +62,13 @@ pub(crate) struct Pass {
     shapes: Vec<Shape>,
 }
 
+/// The depth of the silhouette, that of the picture, and the picture.
+pub(crate) struct Views<'a> {
+    pub mask: &'a wgpu::TextureView,
+    pub scene: &'a wgpu::TextureView,
+    pub target: &'a wgpu::TextureView,
+}
+
 struct Shape {
     points: Arc<Vec<[f32; 3]>>,
     around: Box3,
@@ -292,20 +299,19 @@ impl Pass {
         self.shapes.retain_mut(|s| std::mem::take(&mut s.used));
     }
 
-    /// Paints the outline of the silhouette in `mask` onto `target`. `others`
-    /// are boxes around what is in it besides the shapes, if they are known, and
-    /// `camera` its matrix, its near and its far plane.
+    /// Paints the outline of the silhouette. `others` are boxes around what is
+    /// in it besides the shapes, if they are known, and `camera` its matrix, its
+    /// near and its far plane.
     pub(crate) fn paint(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        mask: &wgpu::TextureView,
-        scene: &wgpu::TextureView,
-        target: &wgpu::TextureView,
+        views: Views<'_>,
         highlight: &Highlight,
         camera: (Mat4, f32, f32),
         others: Option<Vec<Box3>>,
     ) {
+        let Views { mask, scene, target } = views;
         let (view_proj, near, far) = camera;
         let size = [target.texture().width(), target.texture().height()];
         let part = others.map_or([0, 0, size[0], size[1]], |mut boxes| {

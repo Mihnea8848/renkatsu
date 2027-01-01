@@ -1174,7 +1174,8 @@ impl Project {
             Picture::Cover => &mut self.file.cover,
         };
         let old = std::mem::replace(kept, named);
-        if let Some(old) = old.filter(|_| source.is_none()) {
+        // A project from elsewhere can name any file there.
+        if let Some(old) = old.filter(|old| source.is_none() && old == which.file()) {
             let _ = std::fs::remove_file(self.root.join(old));
         }
         self.save()
@@ -2050,6 +2051,13 @@ mod tests {
             .unwrap();
         assert_eq!(project.picture(), Some(root.join(COVER)));
         project.set_picture(Picture::Cover, None).unwrap();
+        assert!(!root.join(COVER).exists());
+        // One that a project from elsewhere names stays where it is.
+        for other in [home.join("logo.png").to_string_lossy().as_ref(), "../logo.png"] {
+            project.file.cover = Some(other.to_owned());
+            project.set_picture(Picture::Cover, None).unwrap();
+            assert!(project.file.cover.is_none() && home.join("logo.png").is_file());
+        }
 
         std::fs::write(root.join("Scenes/Second.toml"), b"").unwrap();
         std::fs::write(root.join("Scenes/notes.txt"), b"").unwrap();
