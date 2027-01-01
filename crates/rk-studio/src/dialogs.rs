@@ -47,6 +47,10 @@ pub enum After {
     New,
     /// Open a project: this one, or the one the user picks.
     Open(Option<PathBuf>),
+    /// Write the open project to one file.
+    Export,
+    /// Pick such a file and open the project in it.
+    Import,
     /// Close the project and show the project selector.
     Selector,
     Quit,
@@ -70,13 +74,21 @@ pub struct ProjectForm {
     /// The template a new project starts from, by its place in
     /// `templates::list`.
     pub template: usize,
+    /// The default character can be had, and a map for her to stand on.
+    pub character: bool,
+    pub map: bool,
     pub problem: Option<String>,
+}
+
+fn can_make(character: bool, map: bool, template: &crate::templates::Template) -> bool {
+    let stage = template.scenes.iter().any(|s| s.stage.is_some());
+    (character || !template.wants_default_character()) && (map || !stage)
 }
 
 impl ProjectForm {
     /// The form of a new project: in the projects folder, under the first
     /// name that is free there.
-    pub fn new() -> ProjectForm {
+    pub fn new(character: bool, map: bool) -> ProjectForm {
         let folder = project::home().unwrap_or_default();
         let name = project::free_folder(&folder, "Untitled project")
             .file_name()
@@ -85,9 +97,20 @@ impl ProjectForm {
             save_as: false,
             name,
             folder,
-            template: 0,
+            template: crate::templates::list()
+                .iter()
+                .position(|t| can_make(character, map, t))
+                .unwrap_or_default(),
+            character,
+            map,
             problem: None,
         }
+    }
+
+    /// Whether what a template brings in is there. One with files of its
+    /// own needs nothing else.
+    pub fn can_make(&self, template: &crate::templates::Template) -> bool {
+        can_make(self.character, self.map, template)
     }
 
     /// The folder the project will have.
@@ -107,8 +130,12 @@ pub enum Modal {
     VoiceImport(crate::game_voices::PendingVoices),
     Unsaved(After),
     Project(ProjectForm),
+    SaveCharacter(crate::save_character::Form),
     /// Scenes, or folders of them, to move to the project's trash.
     DeleteScenes(Vec<String>),
+    /// Whether to trust the project's story, before it is played: from
+    /// the open scene when true, else from its start.
+    Trust(crate::game::Begin),
 }
 
 /// What a system file dialog was opened for.
@@ -118,12 +145,20 @@ pub enum Pick {
     /// A card whose character goes into the scene once imported.
     SceneCard,
     Project,
+    /// A project in one file, to unpack.
+    Archive,
+    /// The one file a project is written to.
+    Export,
     /// The folder a new project goes into.
     Folder,
     /// The picture that becomes a project's icon.
     Icon,
+    /// The picture that becomes a project's cover.
+    Cover,
     /// The user's Koikatsu install.
     GameFolder,
+    /// The user's AiComi install.
+    AicomiFolder,
     /// A package file to install.
     Package,
     /// An animation file or a zipmod to import animations from.
@@ -153,27 +188,49 @@ impl Picker {
                 Pick::Card => "Import card",
                 Pick::SceneCard => "Character from a card",
                 Pick::Project => "Open project",
+                Pick::Archive => "Import project",
+                Pick::Export => "Export project",
                 Pick::Folder => "Project location",
                 Pick::Icon => "Project icon",
+                Pick::Cover => "Project cover",
                 Pick::GameFolder => "Koikatsu folder",
+                Pick::AicomiFolder => "AiComi folder",
                 Pick::Package => "Install package",
                 Pick::Animation => "Import animations",
                 Pick::Map => "Import map",
                 Pick::Outfit => "Import outfit",
                 Pick::Sound => "Import sound",
             });
-            if let Some(dir) = start.filter(|d| d.is_dir()) {
-                dialog = dialog.set_directory(dir);
+            let mut start = start.unwrap_or_default();
+            if what == Pick::Export {
+                dialog = dialog.set_file_name(start.file_name().unwrap_or_default().to_string_lossy());
+                start.pop();
+            }
+            if start.is_dir() {
+                dialog = dialog.set_directory(start);
             }
             let picked = match what {
-                Pick::Card | Pick::SceneCard => dialog.add_filter("Koikatsu cards", &["png"]).pick_file(),
-                Pick::Outfit => dialog.add_filter("Koikatsu outfits", &["png"]).pick_file(),
+                Pick::Card | Pick::SceneCard => dialog
+                    .add_filter("Character cards", &["png", rk_chara::import::renkatsu::EXTENSION])
+                    .pick_file(),
+                Pick::Outfit => dialog.add_filter("Outfits", &["png"]).pick_file(),
                 Pick::Sound => dialog.add_filter("Sounds", &crate::scene_sound::EXTENSIONS).pick_file(),
                 Pick::Project => dialog
-                    .add_filter("Renkatsu projects", &[crate::project::EXTENSION])
+                    .add_filter(
+                        "Renkatsu projects",
+                        &[crate::project::EXTENSION, crate::archive::EXTENSION],
+                    )
                     .pick_file(),
-                Pick::Folder | Pick::GameFolder => dialog.pick_folder(),
-                Pick::Icon => dialog.add_filter("PNG pictures", &["png"]).pick_file(),
+                Pick::Archive => dialog
+                    .add_filter("Exported projects", &[crate::archive::EXTENSION, "zip"])
+                    .pick_file(),
+                Pick::Export => dialog
+                    .add_filter("Exported projects", &[crate::archive::EXTENSION])
+                    .save_file(),
+                Pick::Folder | Pick::GameFolder | Pick::AicomiFolder => dialog.pick_folder(),
+                Pick::Icon | Pick::Cover => dialog
+                    .add_filter("Pictures", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file(),
                 Pick::Animation => dialog
                     .add_filter(
                         "Animations and zipmods",
@@ -206,7 +263,7 @@ impl Picker {
 }
 
 /// What the user chose in a dialog.
-enum Choice {
+pub(crate) enum Choice {
     /// Nothing yet.
     Wait,
     Cancel,
@@ -334,12 +391,41 @@ fn voice_import(ui: &mut Ui, k: &Look, pending: &crate::game_voices::PendingVoic
     }
 }
 
-fn unsaved(ui: &mut Ui, k: &Look, scene: &str) -> Choice {
+/// Names what has unsaved changes.
+fn changed(st: &State, scene: &str) -> String {
+    let scripts: Vec<&str> = st.story.unsaved().map(crate::content::leaf).collect();
+    let scripts = match scripts.as_slice() {
+        [] => return scene.to_owned(),
+        [one] => (*one).to_owned(),
+        [one, two] if !st.dirty() => format!("{one} and {two}"),
+        more => format!("{} scripts", more.len()),
+    };
+    if st.dirty() {
+        format!("{scene} and {scripts}")
+    } else {
+        scripts
+    }
+}
+
+/// `what` has the changes: the scene, scripts or both.
+fn unsaved(ui: &mut Ui, k: &Look, what: &str) -> Choice {
     heading(ui, k, "Unsaved changes");
-    ui.label(format!("Save the changes to {scene}?"));
+    ui.label(format!("Save the changes to {what}?"));
     match buttons(ui, &[("Cancel", true), ("Discard", true), ("Save", true)]) {
         Some(0) => Choice::Cancel,
         Some(1) => Choice::Discard,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
+/// A story's Python can do anything a program can, so the first play of a
+/// project asks.
+fn trust(ui: &mut Ui, k: &Look, project: &str) -> Choice {
+    heading(ui, k, &format!("Trust {project}?"));
+    ui.label("Its story can run code on this computer. Only play it if you trust its author.");
+    match buttons(ui, &[("Cancel", true), ("Trust and play", true)]) {
+        Some(0) => Choice::Cancel,
         Some(_) => Choice::Accept,
         None => Choice::Wait,
     }
@@ -374,9 +460,10 @@ fn and_list(names: &[&str]) -> String {
     }
 }
 
-fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
+/// Asks for the name and the place of a copy of the project.
+fn copy_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
     let t = &k.t;
-    heading(ui, k, if form.save_as { "Save project as" } else { "New project" });
+    heading(ui, k, "Save project as");
     let mut choice = Choice::Wait;
     egui::Grid::new("project form")
         .num_columns(2)
@@ -400,15 +487,6 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
                 ui.add(egui::Label::new(RichText::new(form.folder.display().to_string()).color(t.text_dim)).truncate());
             });
             ui.end_row();
-            if !form.save_as {
-                ui.label("Template");
-                ui.horizontal_wrapped(|ui| {
-                    for (i, template) in crate::templates::list().iter().enumerate() {
-                        ui.radio_value(&mut form.template, i, &template.name);
-                    }
-                });
-                ui.end_row();
-            }
         });
     ui.add_space(6.0);
     ui.label(
@@ -420,32 +498,56 @@ fn project_form(ui: &mut Ui, k: &Look, form: &mut ProjectForm) -> Choice {
         ui.add_space(4.0);
         ui.label(RichText::new(problem).color(t.accent));
     }
-    let accept = if form.save_as { "Save" } else { "Create" };
-    match buttons(ui, &[("Cancel", true), (accept, form.ready())]) {
+    match buttons(ui, &[("Cancel", true), ("Save", form.ready())]) {
         Some(0) => Choice::Cancel,
         Some(_) => Choice::Accept,
         None => choice,
     }
 }
 
-/// Draws the open dialog and carries out what the user chose in it.
-pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
-    let Some(mut modal) = st.modal.take() else { return };
+fn save_character(
+    ui: &mut Ui,
+    k: &Look,
+    form: &mut crate::save_character::Form,
+    pictures: &mut crate::save_character::Pictures,
+) -> Choice {
+    heading(ui, k, &format!("Save {}", form.title));
+    crate::save_character::show(ui, k, form, pictures);
+    match buttons(ui, &[("Cancel", true), ("Save", form.ready() && pictures.ready())]) {
+        Some(0) => Choice::Cancel,
+        Some(_) => Choice::Accept,
+        None => Choice::Wait,
+    }
+}
+
+/// Draws a dialog that asks one thing, in a small box.
+fn question(ctx: &egui::Context, k: &Look, st: &mut State, modal: &mut Modal) -> Choice {
     let scene = st.project.open_scene_name(&st.doc.scene().name).to_owned();
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::symmetric(16, 14));
     let shown = egui::Modal::new(egui::Id::new("dialog")).frame(frame).show(ctx, |ui| {
         ui.set_width(WIDTH);
-        match &mut modal {
+        match modal {
             Modal::Import(pending) => import(ui, k, pending),
             Modal::VoiceImport(pending) => voice_import(ui, k, pending),
-            Modal::Unsaved(_) => unsaved(ui, k, &scene),
-            Modal::Project(form) => project_form(ui, k, form),
+            Modal::Unsaved(_) => unsaved(ui, k, &changed(st, &scene)),
+            Modal::Project(form) => copy_form(ui, k, form),
+            Modal::SaveCharacter(form) => save_character(ui, k, form, &mut st.pictures),
             Modal::DeleteScenes(items) => delete_scenes(ui, k, items),
+            Modal::Trust(_) => trust(ui, k, &st.project.file.name),
         }
     });
-    let choice = match shown.inner {
+    match shown.inner {
         Choice::Wait if shown.should_close() => Choice::Cancel,
-        other => other,
+        choice => choice,
+    }
+}
+
+/// Draws the open dialog and carries out what the user chose in it.
+pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
+    let Some(mut modal) = st.modal.take() else { return };
+    let choice = match &mut modal {
+        Modal::Project(form) if !form.save_as => crate::new_project::show(ctx, k, form, st.picker.is_none()),
+        modal => question(ctx, k, st, modal),
     };
     match (choice, modal) {
         (Choice::Wait, modal) => st.modal = Some(modal),
@@ -476,10 +578,17 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 st.new_project(&form.root(), form.name.trim(), form.template)
             };
             if let Err(e) = done {
-                form.problem = Some(format!("{e:#}"));
+                // The reason alone: the paths before it fill the row.
+                form.problem = Some(e.root_cause().to_string());
                 st.modal = Some(Modal::Project(form));
             }
         }
+        (Choice::Accept, Modal::SaveCharacter(form)) => {
+            if let Err(e) = crate::save_character::save(st, &form) {
+                st.modal = Some(Modal::SaveCharacter(crate::save_character::failed(form, e)));
+            }
+        }
+        (Choice::Accept, Modal::Trust(begin)) => crate::game::trust(st, begin),
         (Choice::Discard, _) => {}
     }
 }

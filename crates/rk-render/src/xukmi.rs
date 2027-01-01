@@ -201,6 +201,8 @@ pub fn desc(mat: &MaterialInst, x: Xukmi) -> MaterialDesc {
         line: p.v("_OutlineColor"),
         ext: [[0.0; 4]; EXT],
         info: [kind as u32, flags, x as u32, 0],
+        object: [[0.0; 4]; 3],
+        wet: [0.0; 4],
     };
     let amb = p.v("_CustomAmbient");
     u.ext[1] = [amb[0], amb[1], amb[2], p.f("_UseRampForShadows")];
@@ -351,6 +353,7 @@ pub fn desc(mat: &MaterialInst, x: Xukmi) -> MaterialDesc {
         shadow: state.shadow,
         uniform: u,
         textures,
+        behind: [None, None],
     }
 }
 

@@ -32,7 +32,7 @@ use std::sync::Arc;
 /// The project's folder of sounds.
 pub const SOUNDS: &str = "Sounds";
 /// The kinds of file a project's sounds may be.
-pub const EXTENSIONS: [&str; 2] = ["wav", "ogg"];
+pub const EXTENSIONS: [&str; 6] = ["wav", "ogg", "opus", "mp3", "mp2", "flac"];
 
 /// Whether a file of the project is a sound it can play.
 pub fn is_sound_file(rel: &str) -> bool {
@@ -49,7 +49,7 @@ pub fn import(project: &Project, from: &Path) -> Result<String> {
         .unwrap_or_default();
     anyhow::ensure!(
         EXTENSIONS.contains(&extension.as_str()),
-        "{} is not a WAV or Ogg Vorbis file",
+        "{} is not a sound file Renkatsu can play: WAV, Ogg Vorbis, Opus, MP3, MP2 or FLAC",
         from.display()
     );
     let bytes = std::fs::read(from).with_context(|| format!("reading {}", from.display()))?;
@@ -63,7 +63,7 @@ pub fn import(project: &Project, from: &Path) -> Result<String> {
     Ok(format!("{SOUNDS}/{name}"))
 }
 
-/// How long a WAV or Ogg Vorbis file lasts, from its headers alone.
+/// How long a sound file lasts, without decoding it.
 pub fn file_seconds(b: &[u8]) -> Option<f32> {
     if b.starts_with(b"RIFF") {
         // The format's byte rate and the data's size.
@@ -85,15 +85,8 @@ pub fn file_seconds(b: &[u8]) -> Option<f32> {
         }
         return None;
     }
-    if b.starts_with(b"OggS") {
-        // The rate from the first packet, the samples from the last
-        // page's granule position.
-        let rate = u32::from_le_bytes(b.get(40..44)?.try_into().ok()?);
-        let last = b.windows(4).rposition(|w| w == b"OggS")?;
-        let granule = u64::from_le_bytes(b.get(last + 6..last + 14)?.try_into().ok()?);
-        return (rate > 0).then(|| granule as f32 / rate as f32);
-    }
-    None
+    let sound = rk_audio::Sound::open(b).ok()?;
+    Some(sound.seconds() as f32)
 }
 
 /// What starting a card's sound came to.
@@ -935,7 +928,7 @@ mod tests {
         let text = home.join("notes.wav");
         std::fs::write(&text, b"not a sound").unwrap();
         assert!(import(&project, &text).is_err());
-        assert!(is_sound_file("Sounds/x.OGG") && !is_sound_file("Sounds/x.mp3"));
+        assert!(is_sound_file("Sounds/x.OGG") && is_sound_file("Sounds/x.mp3") && !is_sound_file("Sounds/x.txt"));
         let _ = std::fs::remove_dir_all(&home);
     }
 }

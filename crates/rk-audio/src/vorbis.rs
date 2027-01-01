@@ -114,10 +114,8 @@ pub(crate) fn ogg_packets(b: &[u8]) -> Result<Vec<Vec<u8>>> {
     Ok(packets)
 }
 
-/// Decodes a plain Ogg Vorbis stream. Gives the channels, the rate and
-/// the samples.
-pub fn decode_ogg(b: &[u8]) -> Result<(u16, u32, Vec<f32>)> {
-    let packets = ogg_packets(b)?;
+/// The headers of a plain Ogg Vorbis stream, and its audio packets.
+pub(crate) fn read_vorbis(mut packets: Vec<Vec<u8>>) -> Result<(IdentHeader, SetupHeader, Vec<Vec<u8>>)> {
     if packets.len() < 3 {
         return Err(format("Ogg: fewer than three header packets"));
     }
@@ -128,15 +126,12 @@ pub fn decode_ogg(b: &[u8]) -> Result<(u16, u32, Vec<f32>)> {
         (ident.blocksize_0, ident.blocksize_1),
     )
     .map_err(vorbis_error)?;
-    // The last page's granule position is the stream's length, which cuts
-    // the last block where the sound ends.
-    let frames = last_granule(b);
-    let samples = decode_packets(&ident, &setup, packets[3..].iter().map(Vec::as_slice), frames)?;
-    Ok((ident.audio_channels as u16, ident.audio_sample_rate, samples))
+    packets.drain(..3);
+    Ok((ident, setup, packets))
 }
 
 /// The granule position of an Ogg stream's last page, when it has one.
-fn last_granule(b: &[u8]) -> Option<u64> {
+pub(crate) fn last_granule(b: &[u8]) -> Option<u64> {
     let last = b.windows(4).rposition(|w| w == b"OggS")?;
     let granule = u64::from_le_bytes(b.get(last + 6..last + 14)?.try_into().ok()?);
     (granule != u64::MAX && granule > 0).then_some(granule)

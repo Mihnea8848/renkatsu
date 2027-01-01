@@ -393,6 +393,9 @@ class WrapNode(ast.NodeTransformer):
 wrap_node = WrapNode()
 
 
+SHARED = (ast.expr_context, ast.boolop, ast.operator, ast.unaryop, ast.cmpop)
+
+
 def fix_locations(node, lineno, col_offset):
     """
     Assigns locations to the given node, and all of its children, adding
@@ -412,6 +415,10 @@ def fix_locations(node, lineno, col_offset):
     ends = [ start, (getattr(node, "end_lineno", None) or 1, getattr(node, "end_col_offset", None) or 0) ]
 
     for child in ast.iter_child_nodes(node):
+        # Not in Ren'Py: Python has one node of each of these for all the
+        # code it reads, so a line set on one would show in other code.
+        if isinstance(child, SHARED):
+            continue
         fix_locations(child, lineno, col_offset)
         ends.append((child.end_lineno, child.end_col_offset))
 

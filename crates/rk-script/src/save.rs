@@ -26,6 +26,8 @@ pub struct SaveMeta {
     /// The Renkatsu and Python versions that made it.
     pub renkatsu: String,
     pub python: String,
+    /// What the story tells of it (`renpy.slot_json`).
+    pub info: serde_json::Value,
 }
 
 /// A save: its metadata and the pickled state.
@@ -43,6 +45,7 @@ impl SaveFile {
             "line": self.meta.line,
             "renkatsu": self.meta.renkatsu,
             "python": self.meta.python,
+            "info": self.meta.info,
         })
         .to_string();
         let mut out = Vec::with_capacity(MAGIC.len() + 12 + meta.len() + self.state.len());
@@ -82,6 +85,7 @@ impl SaveFile {
                 line: text("line").unwrap_or_default(),
                 renkatsu: text("renkatsu").unwrap_or_default(),
                 python: text("python").unwrap_or_default(),
+                info: meta.get("info").cloned().unwrap_or_default(),
             },
             state: rest.to_vec(),
         })
@@ -100,6 +104,7 @@ mod tests {
                 line: "e \"Hi.\"".into(),
                 renkatsu: "0.4.2".into(),
                 python: "3.12.16".into(),
+                info: serde_json::json!({"_save_name": "Day one"}),
             },
             state: vec![1, 2, 3],
         };

@@ -103,6 +103,11 @@ impl Store {
     /// Installs a package from its archive, or from the first part of one
     /// that was cut into parts, in place of the version that is installed.
     pub fn install(&self, archive: &Path, task: &Task) -> Result<Installed> {
+        // The second form is read in place, its parts as one.
+        let parts = pack::parts_of(archive).map_or_else(|| vec![archive.to_owned()], |(parts, _)| parts);
+        if parts.first().is_some_and(|p| crate::xz::is_xz(p)) {
+            return self.install_xz(&parts, task);
+        }
         if let Some((parts, whole)) = pack::parts_of(archive) {
             let joined = self.downloads().join(whole.file_name().unwrap_or_default());
             std::fs::create_dir_all(self.downloads())?;
@@ -158,14 +163,68 @@ impl Store {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(e);
         }
+        self.place(&staging, &manifest.id)
+    }
+
+    /// Installs an archive of the second form (see [`crate::xz`]) from its
+    /// parts, unpacking its files side by side.
+    fn install_xz(&self, parts: &[PathBuf], task: &Task) -> Result<Installed> {
+        use rayon::prelude::*;
+        let entries = crate::xz::read_index(&mut crate::xz::Parts::open(parts)?)?;
+        for e in &entries {
+            ensure!(
+                valid_path(&e.path) && e.path != CHECKSUMS,
+                "the package holds {}, which it may not",
+                e.path
+            );
+        }
+        let first = entries
+            .iter()
+            .find(|e| e.path == rk_core::PACKAGE_FILE)
+            .context("the package has no package.toml")?;
+        // The manifest first, alone, to refuse a package for a newer
+        // Renkatsu before unpacking the rest.
+        std::fs::create_dir_all(&self.dir).with_context(|| format!("creating {}", self.dir.display()))?;
+        let probe = self.dir.join(".installing-manifest");
+        let _ = std::fs::remove_dir_all(&probe);
+        crate::xz::unpack_one(&mut crate::xz::Parts::open(parts)?, first, &probe, &Task::new())?;
+        let manifest = Manifest::read(&probe.join(rk_core::PACKAGE_FILE));
+        let _ = std::fs::remove_dir_all(&probe);
+        let manifest = manifest?;
+        manifest.check_app(APP_VERSION)?;
+
+        let staging = self.dir.join(format!(".installing-{}", manifest.id));
+        let _ = std::fs::remove_dir_all(&staging);
+        task.begin(Stage::Installing, entries.iter().map(|e| e.size).sum());
+        let unpacked: Result<BTreeMap<String, String>> = entries
+            .par_iter()
+            .map(|e| {
+                let mut r = crate::xz::Parts::open(parts)?;
+                Ok((e.path.clone(), crate::xz::unpack_one(&mut r, e, &staging, task)?))
+            })
+            .collect();
+        let sums = match unpacked {
+            Ok(sums) => sums,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+        };
+        // The checksums of the files as installed, which `verify` checks.
+        std::fs::write(staging.join(CHECKSUMS), hash::checksums_text(&sums))?;
+        self.place(&staging, &manifest.id)
+    }
+
+    /// Puts an unpacked package in place of the version installed.
+    fn place(&self, staging: &Path, id: &str) -> Result<Installed> {
         // The new version takes the place of the old one in one step.
-        let place = self.dir.join(&manifest.id);
-        let old = self.dir.join(format!(".removing-{}", manifest.id));
+        let place = self.dir.join(id);
+        let old = self.dir.join(format!(".removing-{id}"));
         let _ = std::fs::remove_dir_all(&old);
         if place.exists() {
             std::fs::rename(&place, &old).with_context(|| format!("moving {} away", place.display()))?;
         }
-        std::fs::rename(&staging, &place).with_context(|| format!("moving the package to {}", place.display()))?;
+        std::fs::rename(staging, &place).with_context(|| format!("moving the package to {}", place.display()))?;
         let _ = std::fs::remove_dir_all(&old);
         Installed::read(&place)
     }
@@ -322,6 +381,35 @@ mod tests {
         assert!(!installed.dir.exists());
         assert!(store.remove("sample").is_err());
         assert!(store.remove("../packages").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_of_the_second_form_installs_from_its_parts() {
+        let dir = crate::scratch("store-xz");
+        let mut pack = crate::pack::Pack::new(crate::manifest::sample("sample", "1.0.0"));
+        let data: Vec<u8> = (0..200_000u32).flat_map(|i| (i % 97).to_le_bytes()).collect();
+        pack.add_bytes("abdata/chara/data.bin", data.clone()).unwrap();
+        pack.add_bytes("cards/female/Default.png", b"card".to_vec()).unwrap();
+        let archive = dir.join("sample-1.0.0.rkpkg");
+        let built = pack.write_xz(&archive, 2, &|_| {}).unwrap();
+        assert_eq!(built.files, 4, "the manifest, two files and the checksums");
+        let parts = crate::pack::split(&archive, built.size / 2).unwrap();
+        assert!(parts.len() > 1);
+        let store = Store::at(&dir.join("packages"));
+        let installed = store.install(&parts[0], &Task::new()).unwrap();
+        assert_eq!(installed.manifest.id, "sample");
+        assert_eq!(
+            std::fs::read(installed.dir.join("abdata/chara/data.bin")).unwrap(),
+            data
+        );
+        assert!(store.verify("sample", &Task::new()).unwrap().is_empty());
+        // Nothing of the work is left beside it.
+        let names: Vec<String> = std::fs::read_dir(&store.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["sample"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

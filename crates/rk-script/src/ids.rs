@@ -59,6 +59,18 @@ impl StmtId {
     }
 }
 
+impl serde::Serialize for StmtId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for StmtId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<StmtId, D::Error> {
+        Ok(StmtId(Arc::from(String::deserialize(d)?)))
+    }
+}
+
 impl fmt::Display for StmtId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -113,6 +125,7 @@ fn key(ast: &Ast, id: NodeId) -> String {
         // The pass after a call.
         NodeKind::Pass => ("pass", line),
         NodeKind::Return { .. } => ("return", line),
+        NodeKind::Post { .. } => ("post", line),
         NodeKind::EndTranslate => ("end translate", line),
         NodeKind::TranslateString { old, .. } => ("translate string", normalize(&old.text)),
         _ => ("statement", line),
@@ -142,6 +155,7 @@ impl Assigner<'_> {
                     }
                     Some(name.clone())
                 }
+                NodeKind::User(_) | NodeKind::Post { .. } => node.kind.label().map(str::to_owned),
                 NodeKind::Say {
                     identifier: Some(i), ..
                 } => Some(format!("id:{i}")),

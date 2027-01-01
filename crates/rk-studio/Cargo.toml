@@ -5,9 +5,17 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+name = "rk_studio"
+path = "src/lib.rs"
+
 [[bin]]
 name = "renkatsu"
 path = "src/main.rs"
+
+[[bin]]
+name = "renkatsu-player"
+path = "src/bin/renkatsu-player.rs"
 
 [dependencies]
 anyhow.workspace = true
@@ -15,11 +23,13 @@ clap.workspace = true
 eframe = { version = "0.36", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
 egui = "0.36"
 egui_dock = { version = "0.21", features = ["serde"] }
-egui-phosphor = "0.14"
+egui-phosphor = { version = "0.14", features = ["fill"] }
 png = "0.17"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+regex = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 glam.workspace = true
 rk-core.workspace = true
@@ -27,6 +37,7 @@ rk-card.workspace = true
 rk-vfs.workspace = true
 rk-unityfs.workspace = true
 rk-packages.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
 rk-chara.workspace = true
 rk-render.workspace = true
 rk-script.workspace = true
@@ -34,4 +45,5 @@ rk-map.workspace = true
 rk-audio = { workspace = true, features = ["device"] }
 
 [dev-dependencies]
+pollster = "1.0"
 rk-asset.workspace = true

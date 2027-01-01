@@ -12,6 +12,7 @@ mod io;
 pub mod objects;
 mod serialized;
 mod value;
+pub mod write;
 
 pub use bundle::{Bundle, Node};
 pub use serialized::{External, ObjectInfo, SerializedFile, TypeInfo, TypeNode};

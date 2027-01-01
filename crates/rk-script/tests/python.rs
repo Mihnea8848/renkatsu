@@ -148,3 +148,18 @@ fn expressions_may_span_lines() {
         .map_err(|e| e.into_failure().unwrap())
         .unwrap());
 }
+
+/// Python shares parts of its syntax trees between all the code it reads.
+#[test]
+fn an_error_in_a_method_call_tells_its_line_after_other_code() {
+    let far = format!("label start:\n{}    $ x = len(str(4))\n", "    pass\n".repeat(60));
+    let near = "label other:\n    $ x = 'a'.nothing(1)\n";
+    let script = Script::load(
+        [("game/a.rks", far.as_str()), ("game/b.rks", near)],
+        &Registry::renkatsu(),
+    );
+    let rt = PyRuntime::new().unwrap();
+    run(&rt, &script, "$ x = len(str(4))").unwrap();
+    let error = run(&rt, &script, "$ x = 'a'.nothing(1)").unwrap_err();
+    assert_eq!((error.file.as_str(), error.line), ("game/b.rks", 2));
+}

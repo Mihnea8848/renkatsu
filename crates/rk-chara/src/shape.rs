@@ -16,7 +16,7 @@ pub const BODY_RULES: &str = include_str!("../data/shape_body.rules");
 pub const HEAD_RULES: &str = include_str!("../data/shape_head.rules");
 
 /// Channel order used everywhere: position xyz, euler xyz, scale xyz.
-type Channels = [f32; 9];
+pub type Channels = [f32; 9];
 const REST: Channels = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
 
 fn comp_index(s: &str) -> Option<usize> {
@@ -152,6 +152,11 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// The bones the rules write.
+    pub fn bone_names(&self) -> impl Iterator<Item = &str> {
+        self.bones.iter().map(|b| b.bone.as_str())
+    }
+
     pub fn parse(text: &str) -> Result<Self> {
         let mut bones: Vec<BoneRule> = Vec::new();
         for (n, line) in text.lines().enumerate() {
@@ -196,6 +201,11 @@ pub struct KeyTable {
 }
 
 impl KeyTable {
+    /// A table already read: each source's keys.
+    pub fn from_map(keys: HashMap<String, Vec<Channels>>) -> Self {
+        Self { keys }
+    }
+
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut pos = 0usize;
         let mut take = |n: usize| -> Result<&[u8]> {
@@ -338,11 +348,35 @@ impl ShapeSet {
         })
     }
 
+    /// A slider set from a key table and the slider-to-source rows
+    /// (slider, source, the channels it uses).
+    pub fn from_rows(keys: KeyTable, rows: Vec<(usize, String, [bool; 9])>) -> Self {
+        let mut sources = HashMap::new();
+        let categories = rows
+            .into_iter()
+            .map(|(slider, source, used)| {
+                sources.entry(source.clone()).or_insert(REST);
+                Category { slider, source, used }
+            })
+            .collect();
+        Self {
+            keys,
+            categories,
+            sources,
+            vars: HashMap::new(),
+        }
+    }
+
+    /// A source's channels as the sliders set them.
+    pub fn source(&self, name: &str) -> Option<Channels> {
+        self.sources.get(name).copied()
+    }
+
     pub fn set(&mut self, slider: usize, value: f32) {
         for c in self.categories.iter().filter(|c| c.slider == slider) {
-            let Some(sample) = self.keys.sample(&c.source, value) else {
-                continue;
-            };
+            // Both games clear the sample first and copy it even when the
+            // source has no keys.
+            let sample = self.keys.sample(&c.source, value).unwrap_or_default();
             let dst = self.sources.entry(c.source.clone()).or_insert(REST);
             for k in 0..9 {
                 if c.used[k] {

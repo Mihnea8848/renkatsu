@@ -197,12 +197,17 @@ pub struct BundleLoc {
     pub path: String,
 }
 
-/// Where content is read from. Any part may be missing, but not both the
-/// game and the packages.
+/// Where content is read from. Any part may be missing, but not all of
+/// the game, the built-in content and the packages.
 #[derive(Debug, Clone, Default)]
 pub struct Sources {
     /// The user's Koikatsu install.
     pub game: Option<Config>,
+    /// Koikatsu's vanilla character content built into Renkatsu, as its
+    /// package folder. Its `abdata` is read after the game's, so that a
+    /// chosen game and its mods win and the built-in content fills in
+    /// what the install lacks.
+    pub builtin: Option<PathBuf>,
     /// Installed packages, as their folders; their `abdata` folders are
     /// read after the game's.
     pub packages: Vec<PathBuf>,
@@ -212,10 +217,12 @@ pub struct Sources {
 
 impl Sources {
     /// What this user has: the Koikatsu folder when one is chosen, the
-    /// installed packages, and the given folders of mods.
+    /// content built into Renkatsu, the installed packages, and the given
+    /// folders of mods.
     pub fn detect(mods: &[PathBuf]) -> Sources {
         Sources {
             game: Config::load().ok(),
+            builtin: rk_core::builtin_koikatsu(),
             packages: rk_core::package_roots(),
             mods: mods.to_vec(),
         }
@@ -288,6 +295,9 @@ pub struct Index {
     pub studio_sheets: Vec<StudioSheet>,
     pub migrations: Vec<Migration>,
     pub skipped: Vec<(String, String)>,
+    /// AiComi's mod archives (`.stp`) in the packages and the folders of
+    /// mods. They are only listed here: AiComi's content reads them.
+    pub archives: Vec<PathBuf>,
 }
 
 pub(crate) fn stamp(p: &Path) -> FileStamp {
@@ -313,6 +323,13 @@ fn rel(root: &Path, p: &Path) -> String {
 
 pub fn norm(path: &str) -> String {
     path.replace('\\', "/").trim_start_matches('/').to_lowercase()
+}
+
+/// How a file of a mod archive is asked for when it must be that archive's:
+/// the archive's file name, a colon and the path in it.
+pub fn in_archive(archive: &Path, path: &str) -> String {
+    let name = archive.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name}:{path}")
 }
 
 /// Key of a loose PNG that Sideloader serves in place of the texture `name`
@@ -681,23 +698,26 @@ impl Index {
     pub fn load_with(cfg: &Config, extra: &[PathBuf]) -> Result<Self> {
         Self::load_sources(&Sources {
             game: Some(cfg.clone()),
+            builtin: rk_core::builtin_koikatsu(),
             packages: Vec::new(),
             mods: extra.to_vec(),
         })
     }
 
     /// Loads the index of everything `sources` names: the game when there
-    /// is one, the installed packages, and the zipmods of the game and of
+    /// is one, the built-in content, the installed packages, and the zipmods of the game and of
     /// the folders of mods. Each is scanned once and remembered in a cache
     /// file of its own, so adding or removing a package or a project
     /// leaves the others' caches as they are.
     pub fn load_sources(sources: &Sources) -> Result<Self> {
         anyhow::ensure!(
-            sources.game.is_some() || !sources.packages.is_empty(),
-            "there is nothing to build characters from: no Koikatsu folder is chosen and no package is installed"
+            sources.game.is_some() || sources.builtin.is_some() || !sources.packages.is_empty(),
+            "there is nothing to build characters from: no Koikatsu folder is chosen, this Renkatsu carries no \
+             built-in content and no package is installed"
         );
         let mut trees = Vec::new();
         let mut zips = HashMap::new();
+        let mut archives = Vec::new();
         let mut game_dir = PathBuf::new();
         if let Some(cfg) = &sources.game {
             let cache = Self::scan_game(cfg)?;
@@ -705,7 +725,7 @@ impl Index {
             trees.push((cfg.abdata(), cache.game));
             zips = cache.zips;
         }
-        for package in &sources.packages {
+        for package in sources.builtin.iter().chain(&sources.packages) {
             let abdata = package.join("abdata");
             if abdata.is_dir() {
                 let files = scan_package(package, &abdata);
@@ -718,12 +738,18 @@ impl Index {
             let mods = package.join("mods");
             if mods.is_dir() {
                 zips.extend(scan_extra(&mods));
+                rk_core::walk_files(&mods, "stp", &mut archives);
             }
         }
         for dir in &sources.mods {
             zips.extend(scan_extra(dir));
+            rk_core::walk_files(dir, "stp", &mut archives);
         }
-        Ok(Self::build(game_dir, trees, zips))
+        archives.sort();
+        Ok(Self {
+            archives,
+            ..Self::build(game_dir, trees, zips)
+        })
     }
 
     /// An index of a few loose bundles alone, each answering to the
@@ -751,6 +777,48 @@ impl Index {
             });
         }
         idx
+    }
+
+    /// Adds the bundles inside mod archives (zip files), each answering to
+    /// its path in the archive, after what has that path already. An
+    /// archive that cannot be read is left out.
+    pub fn add_archives(&mut self, archives: &[PathBuf]) {
+        for file in archives {
+            let zip = std::fs::File::open(file)
+                .ok()
+                .and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok());
+            let Some(zip) = zip else {
+                self.skipped
+                    .push((file.display().to_string(), "not a readable archive".to_owned()));
+                continue;
+            };
+            let mod_idx = self.mods.len() as u32;
+            let mut any = false;
+            let names = zip.file_names().flatten().map(|n| n.into_owned());
+            for name in names {
+                let lower = name.to_lowercase();
+                let own = in_archive(file, &name);
+                let loc = BundleLoc {
+                    mod_idx: Some(mod_idx),
+                    root: 0,
+                    path: name,
+                };
+                if lower.ends_with(".unity3d") {
+                    any = true;
+                    self.bundles.entry(norm(&own)).or_default().push(loc.clone());
+                    self.bundles.entry(norm(&lower)).or_default().push(loc);
+                } else if lower.ends_with(".png") {
+                    any = true;
+                    self.pngs.insert(png_key("", &own), loc);
+                }
+            }
+            if any {
+                self.mods.push(ModInfo {
+                    path: file.to_string_lossy().into_owned(),
+                    ..ModInfo::default()
+                });
+            }
+        }
     }
 
     /// The game's bundles and zipmods, from its cache where they did not
@@ -975,6 +1043,28 @@ mod tests {
         assert_eq!(idx.skipped.len(), 2);
     }
 
+    #[test]
+    fn bundles_in_mod_archives_answer_to_their_path() {
+        let dir = std::env::temp_dir().join(format!("rk-archives-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (good, bad) = (dir.join("good.stp"), dir.join("bad.stp"));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&good).unwrap());
+        for name in ["chara/Item.unity3d", "values.json", "mt_eye/1/Tex.png"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        zip.finish().unwrap();
+        std::fs::write(&bad, b"no archive").unwrap();
+        let mut idx = Index::build(PathBuf::from("/game"), Vec::new(), HashMap::new());
+        idx.add_archives(&[bad, good]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((idx.bundles.len(), idx.mods.len(), idx.skipped.len()), (2, 1, 1));
+        for asked in ["chara/Item.unity3d", "good.stp:chara/Item.unity3d"] {
+            let found = &idx.bundles[&norm(asked)][0];
+            assert_eq!((found.mod_idx, found.path.as_str()), (Some(0), "chara/Item.unity3d"));
+        }
+        assert!(idx.pngs.contains_key(&png_key("", "good.stp:mt_eye/1/Tex.png")));
+    }
+
     /// A scanned bundle that holds one serialized file and maybe one list.
     fn scanned(cab: &str, list: Option<i32>) -> GameScan {
         GameScan {
@@ -1071,6 +1161,37 @@ mod tests {
         assert!(idx.mods.is_empty());
         // With neither a game nor a package there is nothing to index.
         assert!(Index::load_sources(&Sources::default()).is_err());
+    }
+
+    #[test]
+    fn the_built_in_content_answers_before_packages() {
+        let dir = std::env::temp_dir().join(format!("renkatsu-vfs-builtin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let builtin = dir.join("content").join("koikatsu");
+        let package = dir.join("packages").join("starter-characters");
+        for root in [&builtin, &package] {
+            std::fs::create_dir_all(root.join("abdata/chara")).unwrap();
+            std::fs::write(root.join("abdata/chara/a.unity3d"), b"a").unwrap();
+        }
+        let idx = Index::load_sources(&Sources {
+            builtin: Some(builtin.clone()),
+            packages: vec![package.clone()],
+            ..Sources::default()
+        })
+        .unwrap();
+        assert_eq!(idx.roots, [builtin.join("abdata"), package.join("abdata")]);
+        assert_eq!(idx.bundles["chara/a.unity3d"][0].root, 0);
+        // The built-in content alone is enough to build from.
+        let alone = Index::load_sources(&Sources {
+            builtin: Some(builtin.clone()),
+            ..Sources::default()
+        })
+        .unwrap();
+        assert_eq!(alone.roots, [builtin.join("abdata")]);
+        for root in [&builtin, &package] {
+            let _ = std::fs::remove_file(cache_file(root, "package"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

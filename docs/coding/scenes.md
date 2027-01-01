@@ -1,0 +1,164 @@
+# Characters and scenes
+
+A story plays in the 3D scenes of the project. It uses the names you gave
+things in the studio: scenes, cameras, lights, doors, items, flags and
+Timeline markers. The Story panel offers these names while you type, and
+marks one that the project does not have.
+
+## Opening a scene
+
+`scene` takes the file's name in small letters, with spaces between its
+words: `Scenes/School Yard.rkscene` is `scene school yard`. A story starts
+in the project's own first scene.
+
+A picture's name works too: see [Pictures and movement](pictures.md).
+
+`scene` without a name only takes away the characters and pictures that
+were shown.
+
+## Actors
+
+An `actor` block gives a character of the project a name, and names the
+looks the story can ask for:
+
+```renpy
+define r = Character("Rin", image="rin")
+
+actor rin:
+    card "Characters/Rin.png"
+    expression happy = face(eyes=1, mouth=1)
+    expression shy = face(eyes=3, mouth=6, blush=0.8)
+    outfit uniform = 0
+    outfit sport = 2
+    pose sit = "Sit"
+```
+
+- `card` is the character's file in the project.
+- `expression` names a face. The numbers are those of the Expression
+  controls in the studio.
+- `outfit` names one of the card's outfits, counted from 0.
+- `pose` names a pose of the project.
+
+Then the story shows and changes the character:
+
+| Statement | What it does |
+|---|---|
+| `show rin` | Shows Rin, as the card has her |
+| `show rin happy` | Changes the face, and leaves the rest |
+| `show rin sport sit` | Changes the outfit and the pose |
+| `show rin -happy` | Takes a look away again |
+| `show rin at spot("Door")` | Places her at a flag or an object of the scene |
+| `hide rin` | Takes her away |
+
+If the scene already holds a character with the actor's name, the story
+uses that one, where it stands. Otherwise `show` adds the character from
+its card.
+
+With `image="rin"` in the `Character`, a look can stand in the line that
+is said: `r shy "Do I look all right?"`.
+
+## Changing one thing
+
+| Statement | What it does |
+|---|---|
+| `clothes rin top off` | Puts a piece of clothing on, half on or off |
+| `pose rin "Sit" blend 0.3` | Goes into a pose of the project, here over 0.3 seconds |
+| `animate rin "Wave" loop` | Plays an animation of the project |
+| `animate rin stop` | Ends it |
+| `face rin eyes 3 blush 0.5` | Changes single values of the face |
+| `look rin at camera` | Turns the eyes and the neck to the camera or to another actor |
+| `look rin away` | Ends that |
+
+## The scene around them
+
+| Statement | What it does |
+|---|---|
+| `shot "Front"` | Shows the scene from one of its cameras |
+| `shot "Close up" move 1.5 ease` | Moves there in 1.5 seconds, softly |
+| `shot free` | Lets the player turn the view, until `shot lock` |
+| `light "Lamp" intensity 0.5 over 1.0` | Changes a light over a second |
+| `light group "Hall" off` | Changes a group of lights |
+| `door "Hall door" open` | Opens or closes a door of the map |
+| `prop "Vase" hide` | Shows, hides or moves an item or a piece of the map |
+| `prop "Vase" move spot("Table") over 1.0` | Moves it to a place of the scene |
+| `map time evening` | Changes the time of day of the map |
+
+## Transitions
+
+`with` shows what changed with a transition, and waits until it is over:
+
+```renpy
+define slow = Dissolve(2.0)
+
+label start:
+    "It gets late."
+    with fade
+    "Morning." with dissolve
+    with slow
+    $ renpy.transition(slow, "master")
+    "The scene still changes behind this line."
+    return
+```
+
+It goes after `scene`, `show`, `hide`, `show screen` and a line too, as in
+`scene school yard with dissolve`. The names are Ren'Py's: `dissolve`, `fade`,
+`pixellate`, `blinds`, `squares`, `wipeleft`, `slideleft`, `pushleft`,
+`irisout`, `vpunch` and more, which the editor lists after `with`. `Dissolve`,
+`Fade` and the others with a capital letter make one of its own length.
+
+- `with None` ends a group of changes: the next transition starts from there.
+- `renpy.transition` does not wait. With `"master"` it changes the scene and
+  leaves the screens as they are.
+- While a new scene loads the old picture stays.
+- The menus have theirs in `gui.rks`, such as `config.enter_transition`.
+
+## The Timeline
+
+Set markers on the scene's Timeline in the studio, and play the part
+between two of them:
+
+| Statement | What it does |
+|---|---|
+| `timeline play "enter" to "greet"` | Plays that part while the story goes on |
+| `timeline play "enter" wait` | The story waits for the end. A click goes there at once |
+| `timeline loop "idle"` | Plays a part again and again |
+| `timeline wait` | Waits for what plays |
+| `timeline seek "after"` | Goes to a marker at once |
+| `timeline stop` | Stops, and leaves everything as it is |
+| `timeline stop rest` | Stops, and puts everything back as the scene was made |
+
+Without `to`, a part ends at the next marker.
+
+## From Python
+
+Each of these statements has a function in `renkatsu`, for scripts that
+work out what to do. They take the same values:
+
+| Statement | Python |
+|---|---|
+| `scene school yard` | `renkatsu.scene("school yard")` |
+| `show rin happy at spot("Door")` | `renkatsu.actor("rin").show("happy", at=spot("Door"))` |
+| `pose rin "Sit" blend 0.3` | `renkatsu.actor("rin").pose("Sit", blend=0.3)` |
+| `shot "Front" move 1.5` | `renkatsu.shot("Front", move=1.5)` |
+| `light "Lamp" off` | `renkatsu.light("Lamp").off()` |
+| `door "Hall door" open` | `renkatsu.door("Hall door").open()` |
+| `prop "Vase" hide` | `renkatsu.prop("Vase").hide()` |
+| `map time evening` | `renkatsu.map_time("evening")` |
+| `timeline play "enter" wait` | `renkatsu.timeline.play("enter", wait=True)` |
+
+`renkatsu.current_scene()` gives the name of the scene that is open, and
+`renkatsu.timeline.playing` whether the Timeline plays.
+
+```renpy
+init python:
+    def lights_out(names):
+        for name in names:
+            renkatsu.light(name).off(over=1.0)
+```
+
+## Good to know
+
+- Going back in the story puts the scene back too, and saves keep it.
+- The scene file itself never changes while a game plays.
+- Everything here can be tried in the studio before it is written: what
+  you see there is what the story gets.

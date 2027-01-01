@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use crate::source::{is_py_space, is_word_char, Diagnostic, Span};
+use crate::source::{is_py_space, is_word_char, Diagnostic, Fix, Span};
 
 /// Maps byte offsets in a logical line's text back to the source file.
 ///
@@ -188,13 +188,34 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
     let len = b.len();
     let char_at = |pos: usize| data[pos..].chars().next().unwrap();
     let mut error = |line: u32, pos: usize, message: &str| {
-        diags.push(Diagnostic {
-            file: file.clone(),
-            line,
-            span: Span::at(pos.min(src_len)),
-            message: message.to_string(),
-        });
+        let pos = pos.min(src_len);
+        let end = data[pos..].chars().next().map_or(pos, |c| pos + c.len_utf8());
+        let span = Span::new(pos, end.min(src_len));
+        let mut d = Diagnostic::new(file.clone(), line, span, message);
+        if data[pos..].starts_with('\t') {
+            // Every tab the line starts with, or this one.
+            let start = data[..pos].rfind('\n').map_or(0, |n| n + 1);
+            let line = &data[start..];
+            let blank = line.len() - line.trim_start_matches([' ', '\t']).len();
+            let edits = if pos < start + blank {
+                let tabs = line[..blank].match_indices('\t');
+                tabs.map(|(n, _)| (Span::new(start + n, start + n + 1), "    ".to_owned()))
+                    .collect()
+            } else {
+                vec![(span, " ".to_owned())]
+            };
+            d.fixes.push(Fix {
+                label: "Use spaces".into(),
+                edits,
+            });
+        }
+        diags.push(d);
     };
+    // The last line that was said to have a tab, and how often reading
+    // went on after something left open.
+    let mut tab = 0;
+    let mut reopened = 0;
+    let mut left_open = Vec::new();
 
     let mut out = Vec::new();
     let mut pos = if data.starts_with('\u{feff}') { 3 } else { 0 };
@@ -207,12 +228,19 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
         let mut parendepth = 0u32;
         let mut endpos: Option<usize> = None;
         let mut terminated = false;
+        // The brackets open here, and the first text in quotes that goes
+        // on over a line, each with its line and its place.
+        let mut open: Vec<(u32, usize)> = Vec::new();
+        let mut text: Option<(u32, usize)> = None;
 
         while pos < len {
             let c = b[pos];
 
             if c == b'\t' {
-                error(number, pos, "Tab characters are not allowed in Ren'Py scripts.");
+                if tab != number {
+                    error(number, pos, "This line has a tab. Scripts are indented with spaces.");
+                }
+                tab = number;
                 line.replace(" ", pos, 1);
                 pos += 1;
                 continue;
@@ -248,7 +276,7 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
             }
 
             if (c < 0x20 && c != b'\n') || c == 0x7f {
-                error(number, pos, "Control characters are not allowed in Ren'Py scripts.");
+                error(number, pos, "There is a character here that does not show. Delete it.");
                 pos += 1;
                 continue;
             }
@@ -270,15 +298,17 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
                 error(
                     number,
                     pos,
-                    "A backslash outside a string must be followed by a newline.",
+                    "A backslash outside quotes may only stand at the end of a line, to go on below.",
                 );
             }
 
             if matches!(c, b'(' | b'[' | b'{') {
                 parendepth += 1;
+                open.push((number, pos));
             }
             if matches!(c, b')' | b']' | b'}') && parendepth > 0 {
                 parendepth -= 1;
+                open.pop();
             }
 
             if c == b'#' {
@@ -292,6 +322,8 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
             if matches!(c, b'"' | b'\'' | b'`') {
                 let delim = c;
                 let open_start = pos;
+                let open_number = number;
+                let mut closed = false;
                 pos += 1;
                 let triple = pos + 1 < len && b[pos] == delim && b[pos + 1] == delim;
                 if triple {
@@ -321,11 +353,13 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
                         if !triple {
                             pos += 1;
                             s.push(ch);
+                            closed = true;
                             break;
                         }
                         if pos + 2 < len && b[pos + 1] == delim && b[pos + 2] == delim {
                             pos += 3;
                             s.push_str(&data[pos - 3..pos]);
+                            closed = true;
                             break;
                         }
                     }
@@ -334,6 +368,9 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
                     }
                     s.push(ch);
                     pos += ch.len_utf8();
+                }
+                if text.is_none() && (!closed || (!triple && number > open_number)) {
+                    text = Some((open_number, open_start));
                 }
                 let s = munge_in_string(&s, &prefix).unwrap_or(s);
                 line.replace(&s, body_start, pos - body_start);
@@ -364,14 +401,37 @@ pub fn logical_lines(file: &Arc<str>, source: &str, diags: &mut Vec<Diagnostic>)
         }
 
         if !terminated && !line.text.is_empty() {
-            error(
-                start_number,
-                line_start,
-                "is not terminated with a newline. (Check strings and parenthesis.)",
-            );
+            let first = open.first().copied().into_iter().chain(text).min();
+            let (at_line, at) = first.unwrap_or((start_number, line_start));
+            let d = crate::help::not_closed(file, source, at_line, at.min(src_len));
+            if let Some((place, close)) = d.fixes[0].edits.first().filter(|_| at_line == start_number) {
+                // It is read as if it were closed, so that the lines under
+                // it still have the one they belong to.
+                let place = place.start as usize;
+                let end = data[place..].find('\n').map_or(place, |n| place + n);
+                let mut closed = Builder::default();
+                closed.copy(&data[line_start..place], line_start);
+                closed.replace(close, place, 0);
+                closed.copy(&data[place..end], place);
+                out.push(LogicalLine {
+                    number: start_number,
+                    text: closed.text,
+                    span: Span::new(line_start, end.min(src_len)),
+                    map: closed.map,
+                });
+            }
+            left_open.push(d);
+            // The lines after it are read all the same.
+            let next = data[at..].find('\n').map_or(len, |n| at + n + 1);
+            if reopened < 50 && next < src_len {
+                reopened += 1;
+                pos = next;
+                number = at_line + 1;
+            }
         }
     }
 
+    diags.extend(left_open);
     out
 }
 

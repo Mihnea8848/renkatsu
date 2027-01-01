@@ -118,9 +118,12 @@ fn a_bad_line_is_reported_and_the_rest_still_parses() {
     assert_eq!(
         m,
         vec![
-            (2, "expected 'label_name' not found.".into()),
-            (4, "expected 'image_name_component' not found.".into()),
-            (5, "Menu does not contain any choices.".into()),
+            (2, "The name of a label is missing here.".into()),
+            (4, "The name of a picture or a character is missing here.".into()),
+            (
+                5,
+                "This menu has no choices. A choice is text in quotes with a colon after it.".into()
+            ),
         ]
     );
     let (_, block) = label(&ast, &parsed.top, "a");
@@ -175,7 +178,7 @@ fn ren_py_audio_and_screen_statements_parse_their_clauses() {
     assert_eq!(window.parsed.get("hide"), Some(&Value::Text("False".into())));
 
     let (_, parsed) = parse("label a:\n    play music \"x.ogg\" fadein\n", &Registry::renpy());
-    assert_eq!(messages(&parsed), vec![(2, "expected simple expression".into())]);
+    assert_eq!(messages(&parsed), vec![(2, "A value is missing here.".into())]);
 }
 
 #[test]
@@ -209,7 +212,10 @@ fn init_and_define_priorities() {
         .collect();
     assert_eq!(inits, vec![7, 4]);
     let m = messages(&parsed);
-    assert_eq!(m[0], (5, "init expects a block or statement".into()));
+    assert_eq!(
+        m[0],
+        (5, "'init' needs a statement after it, or lines under it.".into())
+    );
     assert!(m[1].1.starts_with("IF runs Python"));
 }
 

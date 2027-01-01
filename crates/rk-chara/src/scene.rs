@@ -6,14 +6,16 @@
 //!
 //! Math follows the stored data: left-handed, Y up, metres.
 
+use crate::build::Finish;
 use glam::{Mat4, Quat, Vec3, Vec4};
+pub use rk_unityfs::objects::{BlockFormat, Blocks};
 use rk_unityfs::objects::{Mesh, ShaderPass, ShaderProp, ShaderPropKind};
 use rk_vfs::ObjRef;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Trs {
     pub pos: Vec3,
     pub rot: Quat,
@@ -60,6 +62,8 @@ pub enum Part {
     /// Index into the nine clothing slots; sub-parts share their top's slot.
     Clothes(u8),
     Accessory(u16),
+    /// What the animation holds ([`crate::aicomi::props`]).
+    Held,
 }
 
 /// Decoded RGBA8 image, rows bottom-up as Unity stores them.
@@ -72,6 +76,12 @@ pub struct Image {
     /// False for data textures (masks, normal maps) that must not be gamma-decoded.
     pub srgb: bool,
     pub repeat: bool,
+    /// True when the game's file stores no smaller levels, so the picture
+    /// stays sharp from afar. Only AiComi's materials follow it so far.
+    pub one_level: bool,
+    /// The same picture as the game's file stores it, where graphics cards
+    /// can draw from that.
+    pub blocks: Option<Blocks>,
 }
 
 impl Image {
@@ -86,6 +96,8 @@ impl Image {
             rgba: vec![0, 0, 0, 0],
             srgb: true,
             repeat: true,
+            one_level: false,
+            blocks: None,
         }
     }
 }
@@ -117,6 +129,9 @@ pub enum Stencil {
     Write,
     /// Does not draw where the buffer holds the reference value.
     SkipEqual,
+    /// Draws only where the buffer is below the reference value (Unity's
+    /// `Comp Greater`).
+    Below,
 }
 
 /// The shadow caster pass of a shader. The game also draws the camera's
@@ -175,6 +190,12 @@ pub enum Blend {
     /// (toon_glasses). main_skin, main_item, main_opaque and main_emblem
     /// have these factors too.
     Premultiplied,
+    /// DstColor, Zero: the pixel multiplies what is behind (AiComi's
+    /// eyelid shade).
+    Multiply,
+    /// SrcAlpha, DstAlpha into a picture without alpha, which reads as one:
+    /// the pixel adds to what is behind (the light in AiComi's gag eyes).
+    AddAlpha,
 }
 
 impl Blend {
@@ -373,12 +394,23 @@ pub struct RendererInst {
     pub bounds: Option<Bounds>,
     /// `SkinnedMeshRenderer.rootBone`.
     pub root_bone: Option<usize>,
+    /// The finish its colours are painted for, when it is another than the
+    /// character's: clothes of another game.
+    pub finish: Option<Finish>,
+}
+
+impl RendererInst {
+    /// Whether the renderer's vertices follow bones.
+    pub(crate) fn has_bones(&self) -> bool {
+        self.skinned && !self.mesh.skin.is_empty() && !self.mesh.bind_poses.is_empty()
+    }
 }
 
 /// A renderer with an empty mesh, for tests.
 #[cfg(test)]
 pub(crate) fn test_renderer(name: &str, node: usize) -> RendererInst {
     RendererInst {
+        finish: None,
         name: name.into(),
         node,
         part: Part::Body,
@@ -424,6 +456,10 @@ pub struct Scene {
     /// The same nets when the GPU solver runs them: the renderer moves
     /// them and puts the vertices on them. Set by the physics.
     pub drape: Option<std::sync::Arc<crate::physics::drape::Live>>,
+    /// The spots somebody holds on to in the coming frame. A clip of another
+    /// game has only these put where they belong, for each has to be found
+    /// on the skin.
+    pub wanted: Vec<usize>,
 }
 
 /// Most capsules a skinned mesh is pushed out of; the shader holds a
@@ -577,19 +613,24 @@ impl Scene {
 
     /// World matrix of every node, and whether it is active in the hierarchy.
     pub fn world(&self) -> (Vec<Mat4>, Vec<bool>) {
-        let mut mats = vec![Mat4::IDENTITY; self.nodes.len()];
-        let mut active = vec![false; self.nodes.len()];
-        let mut stack: Vec<usize> = (0..self.nodes.len())
-            .filter(|&i| self.nodes[i].parent.is_none())
-            .collect();
-        while let Some(i) = stack.pop() {
-            let n = &self.nodes[i];
-            let (pm, pa) = n.parent.map(|p| (mats[p], active[p])).unwrap_or((Mat4::IDENTITY, true));
-            mats[i] = pm * n.local.matrix();
-            active[i] = pa && n.active;
-            stack.extend(n.children.iter().copied());
+        let mut mats: Vec<Mat4> = Vec::with_capacity(self.nodes.len());
+        let mut active: Vec<bool> = Vec::with_capacity(self.nodes.len());
+        for (i, n) in self.nodes.iter().enumerate() {
+            let (pm, pa) = match n.parent {
+                None => (Mat4::IDENTITY, true),
+                Some(p) if p < i => (mats[p], active[p]),
+                // Hung under a node that was made after it.
+                Some(p) => (self.world_of(p), self.active_of(p)),
+            };
+            mats.push(pm * n.local.matrix());
+            active.push(pa && n.active);
         }
         (mats, active)
+    }
+
+    /// Whether a node and all it hangs under are active.
+    fn active_of(&self, node: usize) -> bool {
+        std::iter::successors(Some(node), |&i| self.nodes[i].parent).all(|i| self.nodes[i].active)
     }
 
     /// World matrix of one node, the same as `world()` gives for it but
@@ -613,6 +654,9 @@ impl Scene {
 /// applies the matrices on the GPU; `posed` does the same on the CPU.
 pub struct DrawMesh<'a> {
     pub renderer: &'a RendererInst,
+    /// The mesh that is drawn: the renderer's own, or a finer copy of it
+    /// for a skirt on the GPU solver's cloth.
+    pub mesh: &'a Arc<Mesh>,
     /// Vertex positions after blend shapes, before skinning. Borrowed from
     /// the mesh when no blend shape is on.
     pub base_positions: Cow<'a, [[f32; 3]]>,
@@ -629,6 +673,10 @@ pub struct DrawMesh<'a> {
     pub base_tangents: Option<Vec<[f32; 4]>>,
     /// The mesh's place on the GPU solver's cloth, for a skirt on it.
     pub drape: Option<crate::physics::drape::Dress>,
+    /// The mesh's object space in the world (`unity_ObjectToWorld`): a
+    /// skinned mesh's root bone, as Unity draws skinned meshes, else the
+    /// renderer's own node.
+    pub object: Mat4,
 }
 
 /// How a posed mesh's vertices reach the world.
@@ -651,12 +699,19 @@ pub struct Posed {
 }
 
 impl DrawMesh<'_> {
+    /// Whether the object is mirrored in the world. Unity then takes the
+    /// other winding for a mesh's front (`unity_WorldTransformParams.w` is
+    /// minus one).
+    pub fn mirrored(&self) -> bool {
+        self.object.determinant() < 0.0
+    }
+
     fn has_normals(&self) -> bool {
-        self.renderer.mesh.normals.len() == self.renderer.mesh.positions.len()
+        self.mesh.normals.len() == self.mesh.positions.len()
     }
 
     fn has_tangents(&self) -> bool {
-        self.renderer.mesh.tangents.len() == self.renderer.mesh.positions.len()
+        self.mesh.tangents.len() == self.mesh.positions.len()
     }
 
     /// The matrix that carries vertex `vi` into the world.
@@ -664,7 +719,7 @@ impl DrawMesh<'_> {
         match &self.skinning {
             Skinning::Rigid { matrix, .. } => *matrix,
             Skinning::Bones { matrices, node } => {
-                let bw = &self.renderer.mesh.skin[vi];
+                let bw = &self.mesh.skin[vi];
                 let mut acc = Mat4::ZERO;
                 let mut total = 0.0;
                 for k in 0..4 {
@@ -682,9 +737,10 @@ impl DrawMesh<'_> {
                 } else if bw.weights.iter().all(|w| *w <= 0.0) {
                     // Unity sums weight times bone matrix, so a vertex
                     // without weights gets the zero matrix and lands on
-                    // the origin of the skinned space. Triangles made of
-                    // such vertices have no area and are not drawn.
-                    Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, node.w_axis)
+                    // the origin of the skinned space, which is the root
+                    // bone's (the hips for clothes). Triangles made of such
+                    // vertices have no area and are not drawn.
+                    Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, self.object.w_axis)
                 } else {
                     *node
                 }
@@ -716,14 +772,14 @@ impl DrawMesh<'_> {
         for vi in 0..n {
             let mat = self.vertex_matrix(vi);
             let mut p = mat.transform_point3(Vec3::from(self.base_positions[vi]));
-            if let (Some(push), Some(sv)) = (&self.push, self.renderer.mesh.skin.get(vi)) {
+            if let (Some(push), Some(sv)) = (&self.push, self.mesh.skin.get(vi)) {
                 p = push.apply(p, push.share(sv.bones, sv.weights));
             }
             out.positions.push(p.to_array());
             out.tangents.push(if has_tangents {
                 let t = match &self.base_tangents {
                     Some(tangents) => tangents[vi],
-                    None => self.renderer.mesh.tangents[vi],
+                    None => self.mesh.tangents[vi],
                 };
                 let dir = mat.transform_vector3(Vec3::new(t[0], t[1], t[2])).normalize_or_zero();
                 [dir.x, dir.y, dir.z, t[3]]
@@ -747,6 +803,14 @@ impl DrawMesh<'_> {
 }
 
 impl Scene {
+    /// Leaves the skirts to their bones until the physics draws the cloth
+    /// nets again: those lie where the body was.
+    pub fn off_the_nets(&mut self) {
+        self.push_out = None;
+        self.cloth = None;
+        self.drape = None;
+    }
+
     /// Poses every visible renderer, and the ones that only cast shadows:
     /// applies the blend shapes and works out the skinning matrices.
     pub fn pose(&self) -> Vec<DrawMesh<'_>> {
@@ -756,23 +820,21 @@ impl Scene {
             if !r.enabled || !active[r.node] || r.mesh.positions.is_empty() {
                 continue;
             }
-            let mut d = self.draw_mesh(r, &world);
+            let address = Arc::as_ptr(&r.mesh) as *const u8 as usize;
+            let dress = self.drape.as_ref().filter(|_| r.has_bones()).and_then(|live| {
+                let all = &live.setup.bindings;
+                let binding = all.iter().position(|b| b.renderer == ri && b.mesh == address)?;
+                Some((live, binding, all[binding].fine.as_ref()))
+            });
+            let mesh = dress.and_then(|(.., fine)| fine).unwrap_or(&r.mesh);
+            let mut d = self.draw_mesh_as(r, mesh, &world);
             if let Some(cloth) = &self.cloth {
                 cloth.dress(ri, &mut d);
             }
-            if let Some(live) = &self.drape {
-                let mesh = std::sync::Arc::as_ptr(&d.renderer.mesh) as *const u8 as usize;
-                d.drape = live
-                    .setup
-                    .bindings
-                    .iter()
-                    .position(|b| b.renderer == ri && b.mesh == mesh)
-                    .filter(|_| matches!(d.skinning, Skinning::Bones { .. }))
-                    .map(|binding| crate::physics::drape::Dress {
-                        live: live.clone(),
-                        binding,
-                    });
-            }
+            d.drape = dress.map(|(live, binding, _)| crate::physics::drape::Dress {
+                live: live.clone(),
+                binding,
+            });
             out.push(d);
         }
         out
@@ -781,8 +843,12 @@ impl Scene {
     /// Poses one renderer, shown or not, with `world` the world matrix of
     /// every node (`Scene::world`).
     pub fn draw_mesh<'a>(&'a self, r: &'a RendererInst, world: &[Mat4]) -> DrawMesh<'a> {
+        self.draw_mesh_as(r, &r.mesh, world)
+    }
+
+    /// As `draw_mesh`, with `m` in place of the renderer's own mesh.
+    fn draw_mesh_as<'a>(&'a self, r: &'a RendererInst, m: &'a Arc<Mesh>, world: &[Mat4]) -> DrawMesh<'a> {
         {
-            let m = &r.mesh;
             // Blend shapes move vertices before skinning.
             let mut base_positions = Cow::Borrowed(&m.positions[..]);
             let mut base_normals = Cow::Borrowed(&m.normals[..]);
@@ -802,7 +868,7 @@ impl Scene {
                     }
                 }
             }
-            let skinning = if r.skinned && !m.skin.is_empty() && !m.bind_poses.is_empty() {
+            let skinning = if r.has_bones() {
                 Skinning::Bones {
                     matrices: (0..m.bind_poses.len())
                         .map(|i| {
@@ -818,6 +884,11 @@ impl Scene {
                     matrix,
                     normal: matrix.inverse().transpose(),
                 }
+            };
+            let object = if matches!(skinning, Skinning::Bones { .. }) {
+                world[r.root_bone.unwrap_or(r.node)]
+            } else {
+                world[r.node]
             };
             let bounds = r.bounds.map(|b| b.transformed(world[r.root_bone.unwrap_or(r.node)]));
             let push = self.push_out.as_ref().and_then(|push| {
@@ -855,6 +926,7 @@ impl Scene {
             });
             DrawMesh {
                 renderer: r,
+                mesh: m,
                 base_positions,
                 base_normals,
                 skinning,
@@ -862,6 +934,7 @@ impl Scene {
                 push,
                 base_tangents: None,
                 drape: None,
+                object,
             }
         }
     }
@@ -874,7 +947,18 @@ mod world_tests {
     #[test]
     fn one_node_is_where_the_whole_world_puts_it() {
         // A root with two branches, turned, moved and scaled at each step.
-        let parents = [None, Some(0), Some(1), Some(2), Some(1), Some(4), None, Some(6)];
+        // The fourth hangs under a node made after it, as after `set_parent`.
+        let parents = [
+            None,
+            Some(0),
+            Some(1),
+            Some(5),
+            Some(1),
+            Some(4),
+            None,
+            Some(6),
+            Some(3),
+        ];
         let mut scene = Scene::default();
         for (i, parent) in parents.iter().enumerate() {
             let f = i as f32;
@@ -887,7 +971,7 @@ mod world_tests {
                     rot: Quat::from_euler(glam::EulerRot::YXZ, 0.4 * f, -0.3 + 0.1 * f, 0.05 * f),
                     scale: Vec3::splat(1.0 + 0.03 * f),
                 },
-                active: true,
+                active: i != 4,
             });
         }
         for (i, parent) in parents.iter().enumerate() {
@@ -895,9 +979,10 @@ mod world_tests {
                 scene.nodes[*p].children.push(i);
             }
         }
-        let (all, _) = scene.world();
+        let (all, active) = scene.world();
         for (i, m) in all.iter().enumerate() {
             assert_eq!(scene.world_of(i).to_cols_array(), m.to_cols_array(), "node {i}");
         }
+        assert_eq!(active, [true, true, true, false, false, false, true, true, false]);
     }
 }

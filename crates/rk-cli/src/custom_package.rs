@@ -14,7 +14,7 @@
 //!   cards/female/       character cards
 //!   cards/male/
 //!   mods/               zipmods, read with Sideloader's rules
-//!   animations/ poses/ maps/ items/ scenes/
+//!   animations/ poses/ maps/ items/ scenes/ templates/
 //! ```
 
 use anyhow::{bail, ensure, Context, Result};
@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 pub const KIND: &str = "custom";
 
 /// The folders a new package starts with.
-const START: [&str; 9] = [
+const START: [&str; 10] = [
     "abdata",
     "cards/female",
     "cards/male",
@@ -38,6 +38,7 @@ const START: [&str; 9] = [
     folder::MAPS,
     folder::ITEMS,
     folder::SCENES,
+    folder::TEMPLATES,
 ];
 
 /// The manifest of a new package.
@@ -118,7 +119,14 @@ pub fn contents(paths: &[&str]) -> BTreeMap<String, u64> {
             folder::MAPS => "maps",
             folder::ITEMS => "items",
             folder::SCENES => "scenes",
-            folder::MODS if rest.to_ascii_lowercase().ends_with(".zipmod") => "mods",
+            folder::TEMPLATES if rest.ends_with("/template.toml") => "templates",
+            folder::MODS
+                if [".zipmod", ".stp"]
+                    .iter()
+                    .any(|x| rest.to_ascii_lowercase().ends_with(x)) =>
+            {
+                "mods"
+            }
             _ => continue,
         };
         *counts.entry(kind.to_owned()).or_insert(0) += 1;
@@ -159,6 +167,7 @@ pub fn categories(dir: &Path) -> Result<Vec<rk_chara::animations::Branch>> {
     if lists {
         let game = rk_vfs::Game::open_sources(&rk_vfs::index::Sources {
             game: None,
+            builtin: None,
             packages: vec![dir.to_owned()],
             mods: Vec::new(),
         })?;
@@ -283,8 +292,9 @@ mod tests {
             "cards/male/B.PNG",
             "poses/wave.png",
             "mods/Some poses v1.0.zipmod",
+            "mods/ribbons-1.0.0.stp",
         ]);
-        assert_eq!(counts["mods"], 1);
+        assert_eq!(counts["mods"], 2);
         assert_eq!(counts["bundles"], 2);
         assert_eq!(counts["cards"], 2);
         assert_eq!(counts["poses"], 1);

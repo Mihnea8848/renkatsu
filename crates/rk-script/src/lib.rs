@@ -15,41 +15,74 @@
 //! one label namespace over all of them, and checks them ([`Script::lint`]).
 
 pub mod ast;
+pub mod atl;
 pub mod blocks;
+pub mod complete;
+pub mod gui;
+pub mod help;
+pub mod highlight;
 pub mod ids;
+pub mod index;
 pub mod lexer;
+pub mod line_ids;
 pub mod lines;
 pub mod lint;
+pub mod mistakes;
+pub mod modules;
+pub mod names;
+pub mod own;
 pub mod parser;
+pub mod path;
+pub mod pictures;
 pub mod py;
+pub mod reference;
+pub mod remote;
 pub mod renkatsu;
 pub mod runtime;
 pub mod save;
+pub mod screen;
 pub mod script;
+pub mod sound;
 pub mod source;
 pub mod stage;
 pub mod statements;
+pub mod topic;
+pub mod transition;
 pub mod trust;
+pub mod ui;
 
 use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
+pub use complete::{complete, inside, signature, Inside, Item, Offered, Offers, Signature, World};
+pub use highlight::{highlight, speaker_colors, Token};
 pub use ids::StmtId;
+pub use index::{index, Given, Gives};
 pub use lexer::{Lexer, PyExpr};
 pub use lint::ProjectNames;
+pub use mistakes::{Code, Piece, Slip};
+pub use modules::is_python;
+pub use names::{Key, Name, Names, Role, Space};
+pub use own::OwnStatement;
 pub use parser::{parse_file, ParsedFile};
 pub use py::{PyError, PyFailure, PyRuntime};
-pub use runtime::{Command, Event, Interaction, LoadFallback, Properties, Reply, Story, StoryOptions, TimelineWait};
+pub use remote::{Message, RemoteStory};
+pub use runtime::{
+    read_statements, Advance, Command, Ending, Event, Interaction, LoadFallback, Opening, OwnProblem, OwnRead,
+    Properties, Reply, Story, StoryOptions, TimelineWait,
+};
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;
-pub use source::{Diagnostic, Span};
+pub use source::{Diagnostic, Fix, Span};
 pub use stage::Stage;
 pub use statements::Registry;
+pub use topic::{topic, About, Topic};
 pub use trust::{TrustList, Trusted};
+pub use ui::Ui;
 
 /// One script file, split into its blocks of lines.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ScriptFile {
     /// The file's name as the project shows it, such as `Story/start.rks`.
     pub name: Arc<str>,

@@ -5,6 +5,7 @@
 //! small text file in the user's configuration folder: `~/.config/renkatsu`
 //! on Linux (or `$XDG_CONFIG_HOME/renkatsu`), `%APPDATA%\Renkatsu` on Windows.
 
+use crate::editor::ScriptColors;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -45,15 +46,121 @@ impl FrameRate {
     }
 }
 
-/// How the project selector lays out the recent projects.
+/// The mascot the studio shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mascot {
+    #[default]
+    Katsumi,
+    Renka,
+    /// Either of the two, drawn anew at each start.
+    Random,
+}
+
+impl Mascot {
+    pub const ALL: [Mascot; 3] = [Mascot::Katsumi, Mascot::Renka, Mascot::Random];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mascot::Katsumi => "Katsumi",
+            Mascot::Renka => "Renka",
+            Mascot::Random => "Random",
+        }
+    }
+
+    /// The one of the two that shows, the same until Renkatsu is closed.
+    pub fn shown(self) -> Mascot {
+        static DRAWN: std::sync::LazyLock<Mascot> =
+            std::sync::LazyLock::new(|| [Mascot::Katsumi, Mascot::Renka][crate::brand::chance(2) as usize]);
+        match self {
+            Mascot::Random => *DRAWN,
+            one => one,
+        }
+    }
+}
+
+/// When something that moves by itself does so in the editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ProjectView {
-    /// Tiles with large pictures.
+pub enum Runs {
+    Off,
+    /// Only while the scene plays; a stopped or paused scene stands still.
     #[default]
-    Grid,
-    /// Rows with the details in columns.
-    List,
+    WhilePlaying,
+    Always,
+}
+
+impl Runs {
+    pub const ALL: [Runs; 3] = [Runs::Off, Runs::WhilePlaying, Runs::Always];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Runs::Off => "Off",
+            Runs::WhilePlaying => "While playing",
+            Runs::Always => "Always",
+        }
+    }
+
+    /// Whether it moves in a scene that plays, or in one that does not.
+    pub fn now(self, playing: bool) -> bool {
+        self == Runs::Always || playing && self == Runs::WhilePlaying
+    }
+}
+
+/// In-Editor Simulation: when each thing that moves by itself does so.
+/// A game shows all of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Simulation {
+    pub hair: Runs,
+    pub clothes: Runs,
+    pub body: Runs,
+    pub accessories: Runs,
+    /// The eyes blink and their highlights shake.
+    pub blinking: Runs,
+    /// The map's doors swing when switched, its stage lights move.
+    pub map_objects: Runs,
+}
+
+impl Simulation {
+    /// The name of the row that sets all of them.
+    pub const ALL: &'static str = "All options";
+    /// What that row says when they differ.
+    pub const MIXED: &'static str = "Mixed";
+
+    /// Each thing with its name, as the menu and Preferences list them.
+    pub fn rows(&mut self) -> [(&'static str, &mut Runs); 6] {
+        [
+            ("Hair", &mut self.hair),
+            ("Clothes", &mut self.clothes),
+            ("Body", &mut self.body),
+            ("Accessories", &mut self.accessories),
+            ("Blinking", &mut self.blinking),
+            ("Map objects", &mut self.map_objects),
+        ]
+    }
+
+    /// The physics, in the order of `rk_chara::physics::Belongs::ALL`.
+    pub fn physics(&self) -> [Runs; 4] {
+        [self.hair, self.clothes, self.body, self.accessories]
+    }
+
+    /// What all of them are set to, or `None` when they differ.
+    pub fn all(&self) -> Option<Runs> {
+        (*self == Simulation::of(self.hair)).then_some(self.hair)
+    }
+
+    /// All of them set to `runs`.
+    pub fn of(runs: Runs) -> Simulation {
+        Simulation {
+            hair: runs,
+            clothes: runs,
+            body: runs,
+            accessories: runs,
+            blinking: runs,
+            map_objects: runs,
+        }
+    }
 }
 
 /// How many projects the list of recent ones keeps.
@@ -118,26 +225,26 @@ pub struct Settings {
     pub frame_rate: FrameRate,
     /// Start on the project selector rather than in the last project.
     pub show_project_selector: bool,
-    /// The view of the recent projects the selector was left in.
-    pub project_view: ProjectView,
     /// The projects opened last, the latest first.
     pub recent_projects: Vec<Recent>,
     /// Ask GitHub at start whether a newer Renkatsu is out.
     pub check_updates: bool,
     /// Show the project's news on the home page.
     pub show_news: bool,
+    /// The newest post when the news were last looked at.
+    pub news_seen: String,
+    /// The launcher's side column shows icons only.
+    pub side_folded: bool,
+    pub mascot: Mascot,
+    /// A project that opens shows its picture rather than the mascot.
+    #[serde(default = "yes")]
+    pub loading_picture: bool,
     /// The keys and mouse buttons pressed show in the viewport's corner.
     pub show_inputs: bool,
     /// Every flag's box or sphere shows faintly in the viewport, not only
     /// the selected flags'.
     pub flag_spaces: bool,
-    /// Whose physics moves while the scene plays: hair, clothes, the body
-    /// and accessories.
-    pub physics: [bool; 4],
-    /// The map's moving objects play while the scene plays: its doors
-    /// swing when switched, its stage lights move.
-    #[serde(default = "yes")]
-    pub map_motion: bool,
+    pub simulation: Simulation,
     /// Cut-out edges, such as lashes and lace, are smoothed
     /// (alpha-to-coverage); the game draws them hard.
     pub smooth_edges: bool,
@@ -153,6 +260,31 @@ pub struct Settings {
     /// The sound output, as the system names it; `None` for the system's
     /// default.
     pub audio_device: Option<String>,
+    /// The size a game plays at in the viewport, in pixels; zeros fill it.
+    #[serde(default = "game_size")]
+    pub game_size: [u32; 2],
+    /// The size last typed in.
+    #[serde(default = "game_size")]
+    pub game_custom: [u32; 2],
+    /// Play game opens a window of its own, not the viewport.
+    #[serde(default)]
+    pub game_window: bool,
+    /// A game played in the studio is heard.
+    #[serde(default = "yes")]
+    pub game_sound: bool,
+    /// The colours and the text size of the script editor.
+    #[serde(default)]
+    pub script_colors: ScriptColors,
+    #[serde(default = "script_size")]
+    pub script_size: f32,
+}
+
+fn script_size() -> f32 {
+    crate::editor::SIZE
+}
+
+fn game_size() -> [u32; 2] {
+    [1920, 1080]
 }
 
 /// The snap steps a new install starts with.
@@ -163,19 +295,27 @@ impl Default for Settings {
         Settings {
             frame_rate: FrameRate::default(),
             show_project_selector: true,
-            project_view: ProjectView::default(),
             recent_projects: Vec::new(),
             check_updates: true,
             show_news: true,
+            news_seen: String::new(),
+            side_folded: false,
+            mascot: Mascot::default(),
+            loading_picture: true,
             show_inputs: false,
             flag_spaces: false,
-            physics: [true; 4],
-            map_motion: true,
+            simulation: Simulation::default(),
             smooth_edges: true,
             snap_steps: SNAP_STEPS,
             lenses: crate::camera::LENSES,
             keys: Default::default(),
             audio_device: None,
+            game_size: game_size(),
+            game_custom: game_size(),
+            game_window: false,
+            game_sound: true,
+            script_colors: ScriptColors::default(),
+            script_size: script_size(),
         }
     }
 }
@@ -228,13 +368,45 @@ impl Settings {
     /// The saved settings, or the defaults when there are none or the file
     /// can't be read.
     pub fn load() -> Settings {
+        if cfg!(test) {
+            return Settings::default();
+        }
         Settings::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|text| toml::from_str(&text).ok())
+            .and_then(|text| Settings::read(&text))
             .unwrap_or_default()
     }
 
+    /// The settings in a file's text. What was switched off under the
+    /// names 0.4.3 had for it stays off.
+    fn read(text: &str) -> Option<Settings> {
+        #[derive(Deserialize)]
+        struct Old {
+            simulation: Option<serde::de::IgnoredAny>,
+            #[serde(default = "all_on")]
+            physics: [bool; 4],
+            #[serde(default = "yes")]
+            map_motion: bool,
+        }
+        let mut settings: Settings = toml::from_str(text).ok()?;
+        let old = toml::from_str::<Old>(text).ok();
+        if let Some(old) = old.filter(|old| old.simulation.is_none()) {
+            let [hair, clothes, body, accessories] = old.physics;
+            let on = [hair, clothes, body, accessories, true, old.map_motion];
+            for ((_, runs), on) in settings.simulation.rows().into_iter().zip(on) {
+                if !on {
+                    *runs = Runs::Off;
+                }
+            }
+        }
+        Some(settings)
+    }
+
     pub fn save(&self) -> anyhow::Result<()> {
+        // A test must never write over the settings of whoever runs it.
+        if cfg!(test) {
+            return Ok(());
+        }
         let path = Settings::path().ok_or_else(|| anyhow::anyhow!("no configuration folder"))?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -252,6 +424,10 @@ fn yes() -> bool {
     true
 }
 
+fn all_on() -> [bool; 4] {
+    [true; 4]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,23 +437,43 @@ mod tests {
     }
 
     #[test]
+    fn a_random_mascot_is_one_of_the_two_and_stays() {
+        let one = Mascot::Random.shown();
+        assert_ne!(one, Mascot::Random);
+        assert_eq!(Mascot::Random.shown(), one);
+        assert_eq!(Mascot::Renka.shown(), Mascot::Renka);
+    }
+
+    #[test]
     fn settings_read_back_and_missing_keys_take_defaults() {
         let mut s = Settings {
             frame_rate: FrameRate::PowerSaving,
             show_project_selector: false,
-            project_view: ProjectView::List,
             recent_projects: Vec::new(),
+            news_seen: "2026-12-23 Stories play as games".to_owned(),
+            side_folded: true,
+            loading_picture: false,
             check_updates: false,
             show_news: false,
+            mascot: Mascot::Renka,
             show_inputs: true,
             flag_spaces: true,
-            physics: [true; 4],
-            map_motion: true,
+            simulation: Simulation {
+                hair: Runs::Always,
+                blinking: Runs::Off,
+                ..Default::default()
+            },
             smooth_edges: false,
             snap_steps: [0.5, 45.0, 0.25, 2.0],
             lenses: crate::camera::LENSES,
             keys: [("focus".to_owned(), vec!["Ctrl+F".to_owned()])].into(),
             audio_device: Some("alsa:pipewire".to_owned()),
+            game_size: [1080, 2340],
+            game_custom: [800, 600],
+            game_window: true,
+            game_sound: false,
+            script_colors: ScriptColors::Vivid,
+            script_size: 17.0,
         };
         s.opened_at(
             std::path::Path::new("/home/someone/Documents/Renkatsu/First"),
@@ -286,9 +482,7 @@ mod tests {
         let text = toml::to_string(&s).unwrap();
         assert!(text.contains("power-saving"), "{text}");
         assert!(text.contains("show_project_selector = false"), "{text}");
-        assert!(text.contains("project_view = \"list\""), "{text}");
         // The selector starts on the tiles until the user chooses the list.
-        assert_eq!(Settings::default().project_view, ProjectView::Grid);
         assert!(text.contains("opened = 1700000000"), "{text}");
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
         assert_eq!(toml::from_str::<Settings>("").unwrap(), Settings::default());
@@ -300,6 +494,41 @@ mod tests {
                 .unwrap()
                 .show_project_selector
         );
+    }
+
+    #[test]
+    fn a_choice_for_all_sets_the_six_and_differing_ones_have_none() {
+        let mut s = Simulation::default();
+        assert_eq!(s.all(), Some(Runs::WhilePlaying));
+        for runs in Runs::ALL {
+            s = Simulation::of(runs);
+            assert!(s.rows().iter().all(|(_, r)| **r == runs));
+            assert_eq!(s.all(), Some(runs));
+        }
+        // Any one of them that differs makes it mixed.
+        for i in 0..6 {
+            let mut s = Simulation::default();
+            *s.rows()[i].1 = Runs::Off;
+            assert_eq!(s.all(), None);
+        }
+        assert_eq!(Runs::ALL.map(|r| r.now(true)), [false, true, true]);
+        assert_eq!(Runs::ALL.map(|r| r.now(false)), [false, false, true]);
+    }
+
+    #[test]
+    fn what_runs_survives_a_restart_and_the_old_switches_stay_off() {
+        let mut s = Settings::default();
+        s.simulation.clothes = Runs::Always;
+        s.simulation.map_objects = Runs::Off;
+        let text = toml::to_string(&s).unwrap();
+        assert!(text.contains("map-objects = \"off\""), "{text}");
+        assert_eq!(Settings::read(&text).unwrap(), s);
+
+        let old = Settings::read("physics = [false, true, true, true]\nmap_motion = false").unwrap();
+        assert_eq!(old.simulation.hair, Runs::Off);
+        assert_eq!(old.simulation.map_objects, Runs::Off);
+        assert_eq!(old.simulation.clothes, Runs::WhilePlaying);
+        assert_eq!(old.simulation.blinking, Runs::WhilePlaying);
     }
 
     #[test]

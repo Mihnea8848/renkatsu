@@ -1,0 +1,4 @@
+# A small game that shows how a project uses code. See docs/README.md.
+format = 4
+name = "Errands"
+scene = "Scenes/Start.rkscene"

@@ -22,13 +22,14 @@ use std::sync::{Mutex, OnceLock};
 
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::sync::PyOnceLock;
+use pyo3::sync::{MutexExt, PyOnceLock};
 
 use crate::ast::PyCode;
 use crate::lexer::PyExpr;
+use crate::mistakes::Slip;
 
 /// An error from script code.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PyFailure {
     /// The script file and line it comes from.
     pub file: String,
@@ -157,16 +158,36 @@ struct Helpers {
 
 static HELPERS: PyOnceLock<Helpers> = PyOnceLock::new();
 
+/// Held while the helpers load. Python may go to another thread meanwhile,
+/// which would load them again and mix the two.
+static LOADING: Mutex<()> = Mutex::new(());
+
 fn load_module<'py>(py: Python<'py>, source: &str, file: &CStr, name: &CStr) -> PyResult<Bound<'py, PyModule>> {
     PyModule::from_code(py, &CString::new(source).unwrap(), file, name)
 }
 
 fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
+    if let Some(helpers) = HELPERS.get(py) {
+        return Ok(helpers);
+    }
+    let _alone = LOADING.lock_py_attached(py).unwrap_or_else(|e| e.into_inner());
     HELPERS.get_or_try_init(py, || {
         crate::runtime::host_module(py)?;
         load_module(py, include_str!("python/_rk_wrap.py"), c"_rk_wrap.py", c"_rk_wrap")?;
         let rk = load_module(py, include_str!("python/_rk.py"), c"_rk.py", c"_rk")?;
+        load_module(
+            py,
+            include_str!("python/_rk_modules.py"),
+            c"_rk_modules.py",
+            c"_rk_modules",
+        )?;
         load_module(py, include_str!("python/_rk_subst.py"), c"_rk_subst.py", c"_rk_subst")?;
+        load_module(
+            py,
+            include_str!("python/_rk_statements.py"),
+            c"_rk_statements.py",
+            c"_rk_statements",
+        )?;
         load_module(
             py,
             include_str!("python/_rk_revertable.py"),
@@ -179,7 +200,44 @@ fn helpers(py: Python<'_>) -> PyResult<&Helpers> {
             c"_rk_rollback.py",
             c"_rk_rollback",
         )?;
+        load_module(
+            py,
+            include_str!("python/_rk_callbacks.py"),
+            c"_rk_callbacks.py",
+            c"_rk_callbacks",
+        )?;
+        load_module(py, include_str!("python/_rk_sound.py"), c"_rk_sound.py", c"_rk_sound")?;
         load_module(py, include_str!("python/_rk_stage.py"), c"_rk_stage.py", c"_rk_stage")?;
+        load_module(py, include_str!("python/_rk_style.py"), c"_rk_style.py", c"_rk_style")?;
+        load_module(py, include_str!("python/_rk_ui.py"), c"_rk_ui.py", c"_rk_ui")?;
+        load_module(py, include_str!("python/_rk_atl.py"), c"_rk_atl.py", c"_rk_atl")?;
+        load_module(
+            py,
+            include_str!("python/_rk_pictures.py"),
+            c"_rk_pictures.py",
+            c"_rk_pictures",
+        )?;
+        load_module(
+            py,
+            include_str!("python/_rk_window.py"),
+            c"_rk_window.py",
+            c"_rk_window",
+        )?;
+        load_module(
+            py,
+            include_str!("python/_rk_transition.py"),
+            c"_rk_transition.py",
+            c"_rk_transition",
+        )?;
+        load_module(py, include_str!("python/_rk_voice.py"), c"_rk_voice.py", c"_rk_voice")?;
+        load_module(
+            py,
+            include_str!("python/_rk_screen.py"),
+            c"_rk_screen.py",
+            c"_rk_screen",
+        )?;
+        load_module(py, include_str!("python/_rk_files.py"), c"_rk_files.py", c"_rk_files")?;
+        load_module(py, include_str!("python/_rk_play.py"), c"_rk_play.py", c"_rk_play")?;
         load_module(py, include_str!("python/_rk_save.py"), c"_rk_save.py", c"_rk_save")?;
         let renpy = load_module(py, include_str!("python/_rk_renpy.py"), c"renpy.py", c"renpy")?;
         load_module(py, include_str!("python/renkatsu.py"), c"renkatsu.py", c"renkatsu")?;
@@ -340,6 +398,22 @@ impl PyRuntime {
         })
     }
 
+    /// What Python can not read in some code, which is not run.
+    pub(crate) fn slip(&self, source: &str, mode: &'static str, hide: bool) -> Option<Slip> {
+        Python::attach(|py| {
+            let e = self.compile(py, source, "script", 1, mode, hide).err()?;
+            let value = e.value(py);
+            let number = |name: &str| value.getattr(name).ok()?.extract::<usize>().ok();
+            let message = value.getattr("msg").ok().and_then(|m| m.extract().ok());
+            Some(Slip {
+                line: number("lineno").unwrap_or(1),
+                column: number("offset").unwrap_or(1),
+                end: number("end_lineno").zip(number("end_offset")),
+                message: message.unwrap_or_else(|| e.to_string()),
+            })
+        })
+    }
+
     /// Compiles code that starts on `line` of `file`; `mode` is "exec" or
     /// "eval".
     pub(crate) fn compile<'py>(
@@ -480,6 +554,23 @@ impl PyRuntime {
         let compiled = self.compile(py, &expr.text, &expr.file, expr.line, "eval", false)?;
         let globals = self.store.bind(py).getattr("__dict__")?;
         self.builtins.bind(py).getattr("eval")?.call1((compiled, globals))
+    }
+
+    /// The value of an expression, in the store, where the names of
+    /// `beside`, another store, come first.
+    pub(crate) fn eval_beside<'py>(
+        &self,
+        py: Python<'py>,
+        expr: &PyExpr,
+        beside: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let compiled = self.compile(py, &expr.text, &expr.file, expr.line, "eval", false)?;
+        let globals = self.store.bind(py).getattr("__dict__")?;
+        let locals = beside.getattr("__dict__")?;
+        self.builtins
+            .bind(py)
+            .getattr("eval")?
+            .call1((compiled, globals, locals))
     }
 
     /// The value of an expression, in the store.

@@ -124,6 +124,18 @@ impl Engine {
         self.mixer().play(clip, params)
     }
 
+    /// Lets a story change what its channels play.
+    pub fn channels<R>(&mut self, change: impl FnOnce(&mut crate::Channels) -> R) -> R {
+        let mut mixer = self.mixer();
+        let done = change(mixer.channels());
+        let sounds = !mixer.channels().is_idle();
+        drop(mixer);
+        if sounds {
+            self.wake();
+        }
+        done
+    }
+
     pub fn stop(&self, id: SourceId) {
         self.mixer().stop(id);
     }
@@ -207,7 +219,7 @@ impl Engine {
     pub fn advance(&self, seconds: f32) {
         const RATE: u32 = 48_000;
         const BLOCK: usize = 4096;
-        if self.is_open() || seconds <= 0.0 || self.active() == 0 {
+        if self.is_open() || seconds <= 0.0 || self.active() == 0 && self.mixer().channels().is_idle() {
             return;
         }
         let mut frames = (seconds.min(60.0) * RATE as f32).round() as usize;

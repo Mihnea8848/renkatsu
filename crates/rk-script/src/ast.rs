@@ -6,14 +6,15 @@
 //! ([`Node::next`]), which [`Ast::chain_block`] sets by Ren'Py's rules.
 //!
 //! Python stays text ([`PyExpr`], [`PyCode`]). Blocks in languages that
-//! later phases read (ATL, screen language, tests, layered images) are
-//! kept as their lines ([`RawBlock`]).
+//! later phases read (tests, layered images) are kept as their lines ([`RawBlock`]).
 
 use std::sync::Arc;
 
+use crate::atl::Atl;
 use crate::blocks::Line;
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
+use crate::screen::ScreenBody;
 use crate::source::Span;
 
 /// A node's index in its [`Ast`].
@@ -133,6 +134,20 @@ pub enum Value {
     Expr(PyExpr),
     Arguments(Arguments),
     Dict(Vec<(String, Value)>),
+    /// The line of a statement of the project's own, whose `parse` reads it
+    /// when the story starts.
+    Own(OwnPlace),
+}
+
+/// Where the reading of a project's own statement goes on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnPlace {
+    /// The byte of the line after the statement's words.
+    pub at: usize,
+    /// It is under `init`.
+    pub init: bool,
+    /// The global label that `.local` names in it belong to.
+    pub within: Option<String>,
 }
 
 impl Value {
@@ -158,9 +173,16 @@ pub struct UserStatement {
     /// Its block read as script, for statements that take one.
     pub code_block: Option<Vec<NodeId>>,
     /// Its ATL block, for statements that take one.
-    pub atl: Option<RawBlock>,
+    pub atl: Option<Arc<Atl>>,
     pub translatable: bool,
     pub init_priority: i32,
+    /// What the project's own `parse` read as script (`renpy_block` and
+    /// `renpy_statement`), known once the story starts.
+    pub inner: Vec<Vec<NodeId>>,
+    /// The node for its `post_execute`.
+    pub post: Option<NodeId>,
+    /// The label it makes.
+    pub label: Option<String>,
 }
 
 /// What a node is.
@@ -199,32 +221,32 @@ pub enum NodeKind {
     Image {
         name: Vec<String>,
         expr: Option<PyExpr>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Transform {
         store: String,
         name: String,
-        atl: RawBlock,
+        atl: Arc<Atl>,
         parameters: Option<Signature>,
     },
     Show {
         imspec: ImageSpec,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     ShowLayer {
         layer: String,
         at_list: Vec<PyExpr>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Camera {
         layer: String,
         at_list: Vec<PyExpr>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Scene {
         imspec: Option<ImageSpec>,
         layer: Option<String>,
-        atl: Option<RawBlock>,
+        atl: Option<Arc<Atl>>,
     },
     Hide {
         imspec: ImageSpec,
@@ -266,6 +288,11 @@ pub enum NodeKind {
         entries: Vec<(Option<PyExpr>, Vec<NodeId>)>,
     },
     User(Box<UserStatement>),
+    /// What runs after a project's own statement and all in it.
+    Post {
+        of: NodeId,
+        label: Option<String>,
+    },
     Define {
         store: String,
         name: String,
@@ -278,13 +305,10 @@ pub enum NodeKind {
         name: String,
         expr: PyExpr,
     },
-    /// A screen. Its language is read in a later phase.
     Screen {
         name: String,
         parameters: Option<Signature>,
-        /// The rest of the first line, after the name and parameters.
-        header: String,
-        block: RawBlock,
+        body: Box<ScreenBody>,
     },
     Translate {
         identifier: String,
@@ -343,6 +367,18 @@ pub struct Node {
 #[derive(Clone, Debug, Default)]
 pub struct Ast {
     pub nodes: Vec<Node>,
+}
+
+impl NodeKind {
+    /// The label it makes.
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            NodeKind::Label { name, .. } => Some(name),
+            NodeKind::User(u) => u.label.as_deref(),
+            NodeKind::Post { label, .. } => label.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 impl Ast {
@@ -410,8 +446,9 @@ impl Ast {
                 blocks = entries.iter().map(|(_, b)| (b.clone(), next)).collect();
             }
             NodeKind::User(u) => {
-                own_next = next;
-                blocks = u.code_block.iter().map(|b| (b.clone(), next)).collect();
+                own_next = u.post.or(next);
+                let inside = u.code_block.iter().chain(&u.inner).map(|b| (b.clone(), own_next));
+                blocks = inside.chain(u.post.map(|post| (vec![post], next))).collect();
             }
             _ => {
                 own_next = next;
@@ -434,7 +471,10 @@ impl Ast {
             | NodeKind::While { block, .. } => vec![block],
             NodeKind::Menu { items, .. } => items.iter().filter_map(|i| i.block.as_deref()).collect(),
             NodeKind::If { entries } => entries.iter().map(|(_, b)| b.as_slice()).collect(),
-            NodeKind::User(u) => u.code_block.as_deref().into_iter().collect(),
+            NodeKind::User(u) => {
+                let inside = u.code_block.iter().chain(&u.inner).map(Vec::as_slice);
+                inside.chain(u.post.as_ref().map(std::slice::from_ref)).collect()
+            }
             _ => Vec::new(),
         }
     }

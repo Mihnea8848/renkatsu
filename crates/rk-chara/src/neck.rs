@@ -188,6 +188,49 @@ fn slerp(from: Option<Quat>, to: Quat, t: f32) -> Quat {
 }
 
 impl NeckLook {
+    /// The script as a prefab stores it; `nodes` has the scene's node of
+    /// each of the prefab's transforms.
+    pub fn read(
+        assets: &rk_vfs::Assets,
+        script: &rk_vfs::ObjRef,
+        nodes: &std::collections::HashMap<(usize, i64), usize>,
+    ) -> Option<NeckLook> {
+        let o = script.read().ok()?;
+        let node_of = |p: rk_unityfs::PPtr| nodes.get(&assets.deref(&script.file, p)?.key()).copied();
+        let bones: Vec<(usize, usize, Quat)> = o
+            .array("aBones")?
+            .iter()
+            .filter_map(|b| {
+                let q = b.get("fixAngle")?;
+                let fix = Quat::from_xyzw(
+                    q.get("x")?.as_f32()?,
+                    q.get("y")?.as_f32()?,
+                    q.get("z")?.as_f32()?,
+                    q.get("w")?.as_f32()?,
+                );
+                Some((
+                    node_of(b.get("referenceCalc")?.as_pptr()?)?,
+                    node_of(b.get("neckBone")?.as_pptr()?)?,
+                    fix,
+                ))
+            })
+            .collect();
+        let states = o
+            .array("neckTypeStates")?
+            .iter()
+            .filter_map(NeckTypeState::read)
+            .collect();
+        NeckLook::new(
+            o.pptr("transformAim").and_then(node_of)?,
+            o.pptr("boneCalcAngle").and_then(node_of)?,
+            &bones,
+            states,
+            o.get("changeTypeLeapTime").and_then(UValue::as_f32).unwrap_or(1.0),
+            o.get("changeTypeLerpCurve").and_then(Curve::read),
+            o.get("calcLerp").and_then(UValue::as_f32).unwrap_or(1.0),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         aim: usize,

@@ -7,6 +7,7 @@
 
 use crate::project::Project;
 use egui::TextureHandle;
+use rk_chara::import::Origin;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -22,6 +23,8 @@ pub struct Entry {
     pub path: PathBuf,
     /// Whether the card is of a man, which colours its icons blue.
     pub male: bool,
+    /// The game it is from.
+    pub from: Option<Origin>,
 }
 
 /// How thumbnails are filtered: they show much smaller than they are, so
@@ -43,6 +46,8 @@ pub struct Outfit {
     pub name: String,
     /// The file on disk.
     pub path: PathBuf,
+    /// The game it is from.
+    pub from: Option<Origin>,
 }
 
 pub struct Library {
@@ -95,6 +100,18 @@ impl Library {
         library
     }
 
+    /// Whether an outfit file or a card is of the same game as `card`; both
+    /// are named relative to the project. True for files the project no
+    /// longer has, which say so themselves.
+    pub fn alike(&self, clothes: &Path, card: &Path) -> bool {
+        let of_card = |file: &Path| self.characters.iter().find(|c| c.file == file).and_then(|c| c.from);
+        let of_outfit = || self.outfits.iter().find(|o| o.file == clothes).and_then(|o| o.from);
+        match (of_card(clothes).or_else(of_outfit), of_card(card)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
+
     /// Lists the project's characters again, and forgets the pictures of
     /// the cards that are gone.
     pub fn refresh(&mut self, project: &Project) {
@@ -106,6 +123,7 @@ impl Library {
                 let path = project.resolve(Path::new(&c.file));
                 Entry {
                     male: rk_card::Card::male_of(&path).unwrap_or(false),
+                    from: Origin::of(&path).ok(),
                     path,
                     file: PathBuf::from(c.file),
                     name: c.name,
@@ -120,10 +138,11 @@ impl Library {
                 let path = project.resolve(Path::new(&file));
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 Outfit {
-                    name: rk_card::CoordinateFile::name_of(&path)
+                    name: rk_chara::import::Outfit::name_of(&path)
                         .ok()
                         .filter(|n| !n.trim().is_empty())
                         .unwrap_or(stem),
+                    from: Origin::of(&path).ok(),
                     path,
                     file: PathBuf::from(file),
                 }
@@ -191,11 +210,21 @@ pub fn picture(card: &Path) -> Option<egui::ColorImage> {
         let size = [p.width as usize, p.height as usize];
         return Some(egui::ColorImage::from_rgba_unmultiplied(size, &p.rgba));
     }
+    let ends = |end: &str| card.extension().is_some_and(|e| e.eq_ignore_ascii_case(end));
+    if ["jpg", "jpeg", "webp"].into_iter().any(ends) {
+        let mut image = image::open(card).ok()?;
+        if image.width().max(image.height()) > 1024 {
+            image = image.thumbnail(1024, 1024);
+        }
+        let image = image.into_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        return Some(egui::ColorImage::from_rgba_unmultiplied(size, &image));
+    }
     decode(std::io::BufReader::new(std::fs::File::open(card).ok()?)).or_else(|| {
         // A card saved without its picture still holds the face the game
         // shows in its lists.
-        let face = rk_card::Card::load(card).ok()?.face_png;
-        decode(std::io::Cursor::new(face))
+        let card = rk_chara::import::Card::load(card).ok()?;
+        decode(std::io::Cursor::new(card.face_png()))
     })
 }
 
@@ -238,6 +267,7 @@ mod tests {
                 file: PathBuf::from("Characters/Simple.png"),
                 name: "Renkatsu-Chan".to_owned(),
                 path: home.join("P/Characters/Simple.png"),
+                from: None,
                 male: false,
             }]
         );

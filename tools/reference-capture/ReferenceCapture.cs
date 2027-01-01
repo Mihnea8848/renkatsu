@@ -12,6 +12,7 @@
 // A list line is a card path (relative paths start at UserData/chara/female,
 // "-" is no character), then fields separated by "|":
 //   3 or outfit=3        wear outfit 3; files are named <name>.outfit3
+//   wear=Tuxedo.png      put this file of UserData/coordinate on over it
 //   name=legs            added to the file names: <name>.legs
 //   view=body,face       pictures to take: body, face, back, side
 //   zoom=n:bone:half[:yaw[:pitch]]  a picture named n that looks at a bone
@@ -40,6 +41,8 @@
 //   fk=on                switch on FK with the animation copied into it
 //   fk=cf_j_neck:x,y,z   the same, with that bone's Euler angles in
 //                        Studio's FK fields raised by x,y,z
+//   joints=off|on        Studio's joint correction on every limb; without
+//                        it, as Studio and its plugins set it
 //   face=2,25,24         eyebrow, eye and mouth patterns (Studio's numbers)
 //   body=bp.profundis_nt  give her this UncensorSelector body
 //   partner=Gallagher.png  a male (paths start at UserData/chara/male)
@@ -50,6 +53,10 @@
 //                        her dynamic bones' colliders to
 //                        <name>.partner.json
 // Without a list, the default card.
+//
+// With RENKATSU_CAPTURE_LIST=joints.txt set, Studio works through that list
+// on its own, writes to out/joints/ and out/done.txt and closes.
+// run-hidden.sh starts it that way.
 //
 // Output: <name>.<view>.studio.png  with Studio's effects
 //         <name>.<view>.plain.png   image effects off
@@ -68,6 +75,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using BepInEx;
+using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using Studio;
 using UnityEngine;
@@ -92,9 +100,12 @@ namespace Renkatsu
         private ConfigEntry<KeyboardShortcut> batchHotkey;
         private ConfigEntry<KeyboardShortcut> mathHotkey;
         private bool running;
+        // The list to work through without a key press, until it is started.
+        private string unattended;
 
         private void Awake()
         {
+            unattended = Environment.GetEnvironmentVariable("RENKATSU_CAPTURE_LIST");
             hotkey = Config.Bind("General", "Capture hotkey", new KeyboardShortcut(KeyCode.F9, KeyCode.LeftControl, KeyCode.LeftShift),
                 "Loads every card from UserData/renkatsu/cards.txt and saves reference pictures.");
             batchHotkey = Config.Bind("General", "Batch hotkey", new KeyboardShortcut(KeyCode.F10, KeyCode.LeftControl, KeyCode.LeftShift),
@@ -109,7 +120,12 @@ namespace Renkatsu
             {
                 return;
             }
-            if (hotkey.Value.IsDown())
+            if (!string.IsNullOrEmpty(unattended))
+            {
+                StartCoroutine(Unattended(unattended));
+                unattended = null;
+            }
+            else if (hotkey.Value.IsDown())
             {
                 StartCoroutine(Run("cards.txt", ""));
             }
@@ -120,6 +136,38 @@ namespace Renkatsu
             else if (mathHotkey.Value.IsDown())
             {
                 UnityMath();
+            }
+        }
+
+        private IEnumerator Unattended(string list)
+        {
+            running = true;
+            VanillaShaders();
+            yield return new WaitForSeconds(5f);
+            yield return StartCoroutine(Run(list, Path.GetFileNameWithoutExtension(list)));
+            File.WriteAllText(Path.Combine(Paths.GameRootPath, "UserData/renkatsu/out/done.txt"), "ok\n");
+            Application.Quit();
+        }
+
+        // Shader Swapper would put the V+ shaders on every character. Off for
+        // this run only: its settings file is not written.
+        private void VanillaShaders()
+        {
+            PluginInfo swapper;
+            if (!Chainloader.PluginInfos.TryGetValue("com.deathweasel.bepinex.shaderswapper", out swapper))
+            {
+                return;
+            }
+            ConfigFile config = swapper.Instance.Config;
+            foreach (ConfigDefinition key in config.Keys)
+            {
+                if (key.Key == "Auto swap to V+ shaders")
+                {
+                    config.SaveOnConfigSet = false;
+                    config[key].BoxedValue = false;
+                    Logger.LogMessage("Reference capture: V+ swap is off for this run");
+                    return;
+                }
             }
         }
 
@@ -342,6 +390,12 @@ namespace Renkatsu
                         {
                             chara.SetCoordinateInfo((ChaFileDefine.CoordinateType)firstOutfit, true);
                         }
+                        if (e.Wear != null)
+                        {
+                            chara.LoadClothesFile(Path.Combine(Paths.GameRootPath, "UserData/coordinate/" + e.Wear));
+                            // The file replaced the card's own outfit.
+                            reload = true;
+                        }
                         if (undressed)
                         {
                             chara.charInfo.SetClothesStateAll(0);
@@ -448,6 +502,16 @@ namespace Renkatsu
                     yield return null;
                 }
                 IkWatch watch = null;
+                bool[] joints = null;
+                if (chara != null && e.Joints.HasValue)
+                {
+                    joints = (bool[])chara.oiCharInfo.expression.Clone();
+                    SetJoints(chara, joints.Select(_ => e.Joints.Value).ToArray());
+                    for (int i = 0; i < 3; i++)
+                    {
+                        yield return null;
+                    }
+                }
                 if (chara != null && (e.Ik || e.Fk))
                 {
                     bool set = false;
@@ -532,6 +596,10 @@ namespace Renkatsu
                     Time.captureFramerate = oldRate;
                 }
 
+                if (chara != null && joints != null)
+                {
+                    SetJoints(chara, joints);
+                }
                 // The next case starts without IK or FK.
                 if (chara != null && (e.Ik || e.Fk))
                 {
@@ -684,6 +752,7 @@ namespace Renkatsu
             public string Path;
             // Outfit to wear, or -1 for the one the card loads with.
             public int Outfit = -1;
+            public string Wear;
             public string Label = "";
             public List<ViewSpec> Views = new List<ViewSpec>();
             public int Width = DefaultWidth;
@@ -704,6 +773,7 @@ namespace Renkatsu
             // Target number, then the move and the turn.
             public List<KeyValuePair<int, Vector3[]>> IkMoves = new List<KeyValuePair<int, Vector3[]>>();
             public bool Fk;
+            public bool? Joints;
             public List<KeyValuePair<string, Vector3>> FkTurns = new List<KeyValuePair<string, Vector3>>();
             // Eyebrow, eye and mouth patterns, or null for the card's.
             public int[] Face;
@@ -792,6 +862,9 @@ namespace Renkatsu
             {
                 case "outfit":
                     e.Outfit = int.Parse(value);
+                    break;
+                case "wear":
+                    e.Wear = value;
                     break;
                 case "name":
                     e.Label = value;
@@ -913,6 +986,9 @@ namespace Renkatsu
                     {
                         e.FkTurns.Add(new KeyValuePair<string, Vector3>(parts[0], Point(parts[1])));
                     }
+                    break;
+                case "joints":
+                    e.Joints = value == "on";
                     break;
                 case "face":
                     string[] f = value.Split(',');
@@ -1503,6 +1579,7 @@ namespace Renkatsu
             s.Append("\"line\": ").Append(Str(e.Line));
             s.Append(", \"label\": ").Append(Str(e.Label));
             s.Append(", \"outfit\": ").Append(e.Outfit);
+            s.Append(", \"wear\": ").Append(e.Wear == null ? "null" : Str(e.Wear));
             s.Append(", \"msaa\": ").Append(e.Msaa);
             s.Append(", \"settle_frames\": ").Append(e.Settle);
             s.Append(", \"studio_pictures\": ").Append(B(!e.PlainOnly && frame == 0));
@@ -2192,6 +2269,14 @@ namespace Renkatsu
 
         // Frames between switching IK or FK on and the picture.
         private const int KinematicFrames = 5;
+
+        private static void SetJoints(OCIChar chara, bool[] on)
+        {
+            for (int i = 0; i < on.Length; i++)
+            {
+                chara.EnableExpressionCategory(i, on[i]);
+            }
+        }
 
         // Switches on IK or FK as a list line asks. The bones hold the
         // animation's pose here, so the targets and the FK fields start

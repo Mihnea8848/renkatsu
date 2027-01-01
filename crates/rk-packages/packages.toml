@@ -3,19 +3,20 @@
 # app's releases, so that an app release does not carry them again.
 #
 # `rk package starter-characters --out DIR` builds the archive and prints
-# the entry to put here.
+# the entry to put here. It holds cards alone: what they are made of is
+# built into Renkatsu (builtin.toml).
 
 [[package]]
 id = "starter-characters"
 name = "Starter Content: Characters & Clothing"
-version = "1.1.0"
-description = "Koikatsu's vanilla characters and everything they wear."
-installed_size = 1069967948
+version = "2.0.0"
+description = "Koikatsu's default characters, the maker's presets and the story's characters, as cards. New projects start with Renkatsu-Chan without a Koikatsu install."
+installed_size = 11551158
 
 [[package.part]]
-url = "https://github.com/Mihnea8848/renkatsu/releases/download/starter-content-1/starter-characters-1.1.0.rkpkg"
-size = 834598093
-sha256 = "1a71c5f81929a696bcbc9cbe2446221ae95bd17ba9c89595235b5f7ac4abf438"
+url = "https://github.com/Mihnea8848/renkatsu/releases/download/starter-content-1/starter-characters-2.0.0.rkpkg"
+size = 11555949
+sha256 = "c9bc868888d2a73bdc02ae75e3026096e5279cf802d5d07f2b3c9a62bb964ab3"
 
 # `rk package starter-poses --out DIR` builds this one.
 [[package]]

@@ -6,7 +6,7 @@
 //! another says so.
 
 use crate::keycaps::{self, Cap, Mouse};
-use crate::keymap::{Action, Group, Keymap, ACTIONS, SLOTS};
+use crate::keymap::{Action, Chord, Def, Group, Keymap, ACTIONS, SLOTS};
 use crate::state::{Look, State};
 use crate::widgets::{self, field_box, flat_button, glyph, label, text_width};
 use egui::{Align2, Pos2, Rect, Sense, Vec2};
@@ -39,6 +39,52 @@ fn mouse_rows() -> Vec<(&'static str, Vec<Vec<Cap>>)> {
         ("Fly speed", vec![vec![M(Mouse::Right), M(Mouse::Wheel)]]),
         ("Field of view", vec![vec![key("Alt"), M(Mouse::Wheel)]]),
     ]
+}
+
+/// The keys of the Story panel, which work while a script is written.
+/// These are not remapped. `Click` and `Wheel` are the mouse's.
+const STORY: [(&str, &[&str]); 28] = [
+    ("Suggestions", &["Ctrl+Space"]),
+    ("Explain and fix", &["Ctrl+."]),
+    ("Go to definition", &["F12", "Ctrl+Click"]),
+    ("All uses", &["Shift+F12"]),
+    ("Rename", &["F2"]),
+    ("Back", &["Alt+Left"]),
+    ("Forward", &["Alt+Right"]),
+    ("Outline", &["Ctrl+Shift+O"]),
+    ("Find", &["Ctrl+F"]),
+    ("Replace", &["Ctrl+H"]),
+    ("Find in all scripts", &["Ctrl+Shift+F"]),
+    ("Next match", &["F3"]),
+    ("Previous match", &["Shift+F3"]),
+    ("Go to line", &["Ctrl+G"]),
+    ("Comment", &["Ctrl+/"]),
+    ("Indent", &["Tab"]),
+    ("Outdent", &["Shift+Tab"]),
+    ("New line below", &["Ctrl+Enter"]),
+    ("Delete line", &["Ctrl+Shift+K"]),
+    ("Move line", &["Alt+Up", "Alt+Down"]),
+    ("Copy line", &["Shift+Alt+Up", "Shift+Alt+Down"]),
+    ("Select next occurrence", &["Ctrl+D"]),
+    ("Select all occurrences", &["Ctrl+Shift+L"]),
+    ("Add cursor", &["Alt+Click", "Ctrl+Alt+Up", "Ctrl+Alt+Down"]),
+    ("Fold", &["Ctrl+Shift+["]),
+    ("Unfold", &["Ctrl+Shift+]"]),
+    ("Text size", &["Ctrl+Plus", "Ctrl+-", "Ctrl+Wheel"]),
+    ("Reset text size", &["Ctrl+0"]),
+];
+
+/// The caps of keys as `STORY` writes them.
+fn caps(keys: &str) -> Vec<Cap> {
+    let mouse = match keys.rsplit_once('+') {
+        Some((with, "Click")) => Some((with, Mouse::Left)),
+        Some((with, "Wheel")) => Some((with, Mouse::Wheel)),
+        _ => None,
+    };
+    match mouse {
+        Some((with, button)) => vec![Cap::Key(with.into()), Cap::Mouse(button)],
+        None => Chord::parse(keys).map(keycaps::of_chord).unwrap_or_default(),
+    }
 }
 
 /// What a frame of the window asks for.
@@ -101,9 +147,24 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                     }
                     group_head(ui, k, group.name());
                     for def in shown {
-                        if let Some(asked) = row(ui, k, st, def.action, def.name) {
+                        if let Some(asked) = row(ui, k, st, def) {
                             ask = Some(asked);
                         }
+                    }
+                }
+                let story: Vec<_> = STORY
+                    .iter()
+                    .filter(|(name, keys)| {
+                        name.to_lowercase().contains(&search)
+                            || "story".contains(&search)
+                            || keys.iter().any(|k| k.to_lowercase().contains(&search))
+                    })
+                    .collect();
+                if !story.is_empty() {
+                    group_head(ui, k, "Story");
+                    for (name, keys) in story {
+                        let ways: Vec<_> = keys.iter().map(|keys| caps(keys)).collect();
+                        fixed_row(ui, k, name, &ways);
                     }
                 }
                 let mice: Vec<_> = mouse_rows()
@@ -115,7 +176,7 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
                 if !mice.is_empty() {
                     group_head(ui, k, "Mouse");
                     for (name, ways) in mice {
-                        mouse_row(ui, k, name, &ways);
+                        fixed_row(ui, k, name, &ways);
                     }
                 }
             });
@@ -164,8 +225,8 @@ fn group_head(ui: &mut egui::Ui, k: &Look, name: &str) {
     );
 }
 
-/// A mouse control: its name and each way of doing it.
-fn mouse_row(ui: &mut egui::Ui, k: &Look, name: &str, ways: &[Vec<Cap>]) {
+/// What has keys that stay as they are: its name and each way of doing it.
+fn fixed_row(ui: &mut egui::Ui, k: &Look, name: &str, ways: &[Vec<Cap>]) {
     let t = &k.t;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_height(k)), Sense::hover());
     if ui.rect_contains_pointer(rect) {
@@ -173,8 +234,9 @@ fn mouse_row(ui: &mut egui::Ui, k: &Look, name: &str, ways: &[Vec<Cap>]) {
     }
     let y = rect.center().y;
     label(ui.painter(), k, Pos2::new(rect.left() + 14.0, y), name, t.text);
-    // Lined up with the keys above, which leave room for the reset button.
-    let mut right = rect.right() - 6.0 - k.field() - 4.0 - 6.0;
+    // Lined up with the keys above, which leave room for the reset button
+    // and the place for another key.
+    let mut right = rect.right() - 6.0 - k.field() - 4.0 - k.field() - 6.0 - 4.0;
     for (i, caps) in ways.iter().enumerate().rev() {
         let drawn = keycaps::draw(ui, k, caps, right, y, t.text_bright);
         right = drawn.left() - 6.0;
@@ -193,8 +255,8 @@ fn mouse_row(ui: &mut egui::Ui, k: &Look, name: &str, ways: &[Vec<Cap>]) {
 
 /// One action: its name, a warning when it shares a key, its keys, and at
 /// the right end the button that puts its default keys back.
-fn row(ui: &mut egui::Ui, k: &Look, st: &State, action: Action, name: &str) -> Option<Ask> {
-    let t = &k.t;
+fn row(ui: &mut egui::Ui, k: &Look, st: &State, def: &Def) -> Option<Ask> {
+    let (t, action, name) = (&k.t, def.action, def.name);
     let mut ask = None;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_height(k)), Sense::hover());
     if ui.rect_contains_pointer(rect) {
@@ -221,7 +283,7 @@ fn row(ui: &mut egui::Ui, k: &Look, st: &State, action: Action, name: &str) -> O
     let chords = st.keys.chords(action);
     if let Some(slot) = waiting.filter(|slot| *slot < chords.len()) {
         let resp = ui
-            .interact(end, ui.id().with(("remove", name)), Sense::click())
+            .interact(end, ui.id().with(("remove", def.id)), Sense::click())
             .on_hover_text("Remove");
         widgets::icon_cell(ui, k, end, &resp, icon::X, false);
         if resp.clicked() {
@@ -229,7 +291,7 @@ fn row(ui: &mut egui::Ui, k: &Look, st: &State, action: Action, name: &str) -> O
         }
     } else if !st.keys.is_default(action) {
         let resp = ui
-            .interact(end, ui.id().with(("reset", name)), Sense::click())
+            .interact(end, ui.id().with(("reset", def.id)), Sense::click())
             .on_hover_text("Reset");
         widgets::icon_cell(ui, k, end, &resp, icon::ARROW_COUNTER_CLOCKWISE, false);
         if resp.clicked() {
@@ -248,7 +310,7 @@ fn row(ui: &mut egui::Ui, k: &Look, st: &State, action: Action, name: &str) -> O
         };
         let chip = cell(right, w);
         right = chip.left() - 6.0;
-        let resp = ui.interact(chip, ui.id().with(("key", name, slot)), Sense::click());
+        let resp = ui.interact(chip, ui.id().with(("key", def.id, slot)), Sense::click());
         if resp.clicked() {
             ask = Some(Ask::Capture(action, slot));
         }
@@ -275,4 +337,17 @@ fn row(ui: &mut egui::Ui, k: &Look, st: &State, action: Action, name: &str) -> O
         }
     }
     ask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_of_the_story_panel_can_be_drawn() {
+        for keys in STORY.iter().flat_map(|(_, keys)| *keys) {
+            assert_eq!(caps(keys).len(), keys.split('+').count(), "{keys}");
+        }
+        assert_eq!(caps("Ctrl+Plus"), [Cap::Key("Ctrl".into()), Cap::Key("+".into())]);
+    }
 }

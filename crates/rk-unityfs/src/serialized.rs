@@ -4,10 +4,12 @@
 //! Unity serialized file: type table, object table, external references,
 //! and type-tree driven object decoding.
 
+use crate::bundle::{Bundle, Node};
 use crate::common_strings::COMMON_STRINGS;
 use crate::io::Cursor;
 use crate::value::{UObject, UValue};
 use crate::{Error, Result};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -55,13 +57,35 @@ impl External {
     }
 }
 
+/// A file larger than this stays packed in its bundle, and each object is
+/// unpacked as it is read. AiComi keeps two gigabytes of animations in one.
+const LARGE: u64 = 16 << 20;
+
+/// Where the bytes of the objects are.
+enum Data {
+    Whole(Arc<[u8]>),
+    /// Still in the bundle: where the file starts there, and its length.
+    Packed(Arc<Bundle>, u64, u64),
+}
+
+impl Data {
+    fn get(&self, start: usize, len: usize) -> Result<Cow<'_, [u8]>> {
+        let end = start.checked_add(len).ok_or(Error::Eof)?;
+        match self {
+            Data::Whole(data) => data.get(start..end).map(Cow::Borrowed).ok_or(Error::Eof),
+            Data::Packed(_, _, size) if end as u64 > *size => Err(Error::Eof),
+            Data::Packed(bundle, at, _) => bundle.read_range(at + start as u64, len as u64).map(Cow::Owned),
+        }
+    }
+}
+
 pub struct SerializedFile {
     pub version: u32,
     pub unity_version: String,
     pub types: Vec<TypeInfo>,
     pub objects: Vec<ObjectInfo>,
     pub externals: Vec<External>,
-    data: Arc<[u8]>,
+    data: Data,
     by_id: HashMap<i64, usize>,
 }
 
@@ -181,8 +205,39 @@ fn read_type_tree(c: &mut Cursor, version: u32) -> Result<TypeNode> {
 }
 
 impl SerializedFile {
+    /// How many bytes of the file are held unpacked.
+    pub fn held(&self) -> usize {
+        match &self.data {
+            Data::Whole(data) => data.len(),
+            Data::Packed(..) => 0,
+        }
+    }
+
     pub fn parse(data: Arc<[u8]>) -> Result<Self> {
-        let mut c = Cursor::new(&data, true);
+        let head = data.clone();
+        Self::parse_head(&head, Data::Whole(data))
+    }
+
+    /// The file `node` of `bundle`. A very large one is not unpacked as a
+    /// whole, unless the bundle is packed in one piece.
+    pub fn open(bundle: &Arc<Bundle>, node: &Node) -> Result<Self> {
+        if node.size <= LARGE || !bundle.in_small_blocks() {
+            return Self::parse(bundle.read_node(node)?);
+        }
+        let start = bundle.read_range(node.offset, 48)?;
+        let mut c = Cursor::new(&start, true);
+        let mut metadata = c.u32()? as u64;
+        c.u32()?;
+        if c.u32()? >= 22 {
+            c.skip(8)?;
+            metadata = c.u32()? as u64;
+        }
+        let head = bundle.read_range(node.offset, (metadata + 64).min(node.size))?;
+        Self::parse_head(&head, Data::Packed(bundle.clone(), node.offset, node.size))
+    }
+
+    fn parse_head(head: &[u8], data: Data) -> Result<Self> {
+        let mut c = Cursor::new(head, true);
         let mut _metadata_size = c.u32()? as u64;
         let mut _file_size = c.u32()? as u64;
         let version = c.u32()?;
@@ -333,14 +388,15 @@ impl SerializedFile {
         self.types.get(obj.type_index)?.tree.as_ref()
     }
 
-    pub fn raw(&self, obj: &ObjectInfo) -> Result<&[u8]> {
-        self.data.get(obj.start..obj.start + obj.size).ok_or(Error::Eof)
+    pub fn raw(&self, obj: &ObjectInfo) -> Result<Cow<'_, [u8]>> {
+        self.data.get(obj.start, obj.size)
     }
 
     /// Decodes a whole object into a dynamic value.
     pub fn read(&self, obj: &ObjectInfo) -> Result<UObject> {
         let tree = self.type_tree(obj).ok_or(Error::NoTypeTree(obj.class_id))?;
-        let mut c = Cursor::new(self.raw(obj)?, false);
+        let raw = self.raw(obj)?;
+        let mut c = Cursor::new(&raw, false);
         match read_node(&mut c, tree, None)? {
             UValue::Object(o) => Ok(*o),
             _ => Err(Error::Format("object root is not a struct".into())),
@@ -351,7 +407,8 @@ impl SerializedFile {
     /// object's exact byte length. Used by tests to prove the decoder right.
     pub fn read_strict(&self, obj: &ObjectInfo) -> Result<UObject> {
         let tree = self.type_tree(obj).ok_or(Error::NoTypeTree(obj.class_id))?;
-        let mut c = Cursor::new(self.raw(obj)?, false);
+        let raw = self.raw(obj)?;
+        let mut c = Cursor::new(&raw, false);
         let v = read_node(&mut c, tree, None)?;
         if obj.size - c.pos().min(obj.size) > 3 || c.pos() > obj.size + 3 {
             return Err(Error::Format(format!("decoded {} of {} bytes", c.pos(), obj.size)));
@@ -366,7 +423,8 @@ impl SerializedFile {
     /// Cheap way to get `m_Name` or a MonoBehaviour's `m_Script`.
     pub fn read_until(&self, obj: &ObjectInfo, last_field: &str) -> Result<UObject> {
         let tree = self.type_tree(obj).ok_or(Error::NoTypeTree(obj.class_id))?;
-        let mut c = Cursor::new(self.raw(obj)?, false);
+        let raw = self.raw(obj)?;
+        let mut c = Cursor::new(&raw, false);
         match read_node(&mut c, tree, Some(last_field))? {
             UValue::Object(o) => Ok(*o),
             _ => Err(Error::Format("object root is not a struct".into())),
@@ -379,7 +437,14 @@ impl SerializedFile {
         if !tree.children.iter().any(|n| &*n.name == "m_Name") {
             return None;
         }
-        self.read_until(obj, "m_Name").ok()?.str("m_Name").map(str::to_string)
+        let read = |obj: &ObjectInfo| self.read_until(obj, "m_Name").ok();
+        // The name comes first: a packed file need not unpack the rest.
+        let short = matches!(self.data, Data::Packed(..)).then(|| ObjectInfo {
+            size: obj.size.min(4096),
+            ..*obj
+        });
+        let found = short.and_then(|o| read(&o)).or_else(|| read(obj))?;
+        found.str("m_Name").map(str::to_string)
     }
 }
 

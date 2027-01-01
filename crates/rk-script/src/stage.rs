@@ -9,9 +9,9 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Stage {
     /// The `.rkscene` shown: its name as `scene` takes it, or its path
@@ -30,10 +30,13 @@ pub struct Stage {
     pub props: BTreeMap<String, Prop>,
     pub map_time: Option<MapTime>,
     pub timeline: Option<TimelinePlay>,
+    pub sound: crate::sound::Sounds,
+    /// None while there are none and the 3D view shows as it is.
+    pub pictures: Option<Box<crate::pictures::Pictures>>,
 }
 
 /// A character on stage.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OnStage {
     /// Its image tag, as in `show sumire`.
@@ -59,7 +62,7 @@ pub struct OnStage {
     pub look: Option<Look>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Clothing {
     On,
@@ -67,7 +70,7 @@ pub enum Clothing {
     Off,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Animation {
     pub name: String,
     pub looping: bool,
@@ -75,7 +78,7 @@ pub struct Animation {
 }
 
 /// Where a character looks.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Look {
     /// "camera", or the tag of a character.
     pub at: String,
@@ -84,7 +87,7 @@ pub struct Look {
 }
 
 /// A camera view.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Shot {
     /// The camera object, by name; None before the story picked one.
@@ -97,7 +100,7 @@ pub struct Shot {
 
 /// What the story set on a light or a light group; None is the scene's
 /// own.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Light {
     pub on: Option<bool>,
@@ -106,7 +109,7 @@ pub struct Light {
     pub color: Option<[f64; 3]>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MapTime {
     Day,
@@ -114,7 +117,7 @@ pub enum MapTime {
     Night,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Prop {
     pub shown: bool,
@@ -123,7 +126,7 @@ pub struct Prop {
 }
 
 /// The Timeline section the story plays.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TimelinePlay {
     /// The marker it plays from.
     pub section: String,

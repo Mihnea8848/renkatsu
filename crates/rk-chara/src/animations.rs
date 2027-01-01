@@ -46,6 +46,8 @@ pub enum Source {
     Package(String),
     /// A zipmod, by its name.
     Mod(String),
+    /// The user's AiComi install, or a package of its animations.
+    Aicomi,
 }
 
 impl Source {
@@ -55,6 +57,7 @@ impl Source {
             Source::Game => "Koikatsu",
             Source::Package(id) => id,
             Source::Mod(name) => name,
+            Source::Aicomi => "AiComi",
         }
     }
 }
@@ -401,6 +404,11 @@ impl Library {
                 if !installed(bundle) {
                     continue;
                 }
+                let mut controller = cell(5).to_owned();
+                // The row of `khh_m_49`'s `Idle` names the woman's base.
+                if layout == Layout::HScene && cell(layout.over().1).contains("_m_") {
+                    controller = controller.replace("_f_base", "_m_base");
+                }
                 let pose = Entry {
                     group,
                     category,
@@ -408,7 +416,7 @@ impl Library {
                     original: cell(3).to_owned(),
                     name: english(cell(3)),
                     bundle: bundle.to_owned(),
-                    controller: cell(5).to_owned(),
+                    controller,
                     state: cell(layout.state()).to_owned(),
                     override_bundle: cell(layout.over().0).to_owned(),
                     override_controller: cell(layout.over().1).to_owned(),
@@ -549,13 +557,32 @@ impl Library {
     /// puts animations into the ones that exist, by the numbers its sheets
     /// give.
     pub fn read(game: &Game) -> Library {
-        Library::read_with(game, false)
+        let mut library = Library::koikatsu(game, false);
+        library.add_aicomi(game, crate::aicomi::shared().ok().as_deref());
+        library
+    }
+
+    /// As [`Library::read`], without AiComi's animations, which take
+    /// seconds to list the first time: for looking up Koikatsu's own.
+    pub fn of_koikatsu(game: &Game) -> Library {
+        Library::koikatsu(game, false)
     }
 
     /// As [`Library::read`]; with `missing`, animations whose bundle is
     /// not among the content are listed too, for looking at what a
     /// package lists by itself, without the game it adds to.
     pub fn read_with(game: &Game, missing: bool) -> Library {
+        let mut library = Library::koikatsu(game, missing);
+        library.add_aicomi(game, None);
+        library
+    }
+
+    fn add_aicomi(&mut self, game: &Game, install: Option<&crate::aicomi::Install>) {
+        crate::aicomi::animations::add(game, install, self);
+        self.entries.sort_by_key(|p| (p.group, p.category, p.number));
+    }
+
+    fn koikatsu(game: &Game, missing: bool) -> Library {
         let installed = |bundle: &str| missing || game.assets.index.bundles.contains_key(&rk_vfs::index::norm(bundle));
         let mut paths: Vec<&String> = game
             .assets
@@ -620,7 +647,9 @@ impl Library {
             .collect();
         let donors = std::cell::RefCell::new(Donors::default());
         let base = |p: &rk_vfs::animation_loader::Position, sex: u8| donors.borrow_mut().base(game, p, sex);
+        let own = library.entries.len();
         library.add_animation_loader(&added, &installed, &base);
+        library.leave_out_missing(game, own);
         library.h_states = al_h_states(added.iter().map(|(_, p)| p), &base);
         if installed(MAKER_POSE.0) {
             library.entries.push(maker_pose(
@@ -629,6 +658,43 @@ impl Library {
         }
         library.entries.sort_by_key(|p| (p.group, p.category, p.number));
         library
+    }
+
+    /// Takes out the animations from `start` on whose controller lacks their
+    /// state. AnimationLoader lists the same clips for every position of a
+    /// mode; the ones a position does not have play nothing in CharaStudio.
+    fn leave_out_missing(&mut self, game: &Game, start: usize) {
+        use rayon::prelude::*;
+        let added = self.entries.split_off(start);
+        let mut wanted: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+        for (i, e) in added.iter().enumerate() {
+            wanted.entry((&e.bundle, &e.controller)).or_default().push(i);
+        }
+        let missing: std::collections::HashSet<usize> = wanted
+            .into_par_iter()
+            .flat_map_iter(|((bundle, controller), mut rows)| {
+                let read = || {
+                    let kind = Some(class::ANIMATOR_CONTROLLER);
+                    let object = game.assets.find(bundle, controller, kind, None)?;
+                    rk_unityfs::animation::AnimatorController::read(&object.read().ok()?).ok()
+                };
+                match read() {
+                    Some(c) => rows.retain(|&i| c.state(&added[i].state).is_none()),
+                    None => rows.clear(),
+                }
+                rows
+            })
+            .collect();
+        let rest = added.into_iter().enumerate().filter(|(i, _)| !missing.contains(i));
+        self.entries.extend(rest.map(|(_, e)| e));
+    }
+
+    pub(crate) fn name_group(&mut self, group: i32, name: &str) {
+        self.groups.insert(group, name.to_owned());
+    }
+
+    pub(crate) fn name_category(&mut self, group: i32, category: i32, name: &str) {
+        self.categories.insert((group, category), name.to_owned());
     }
 
     /// The state the H scenes play `state` of `controller` under, which
@@ -693,6 +759,7 @@ impl Library {
         height: 0.5,
         breast: 0.5,
         options: None,
+        other: None,
     };
 
     /// The categories that have animations, in the game's order.
@@ -754,42 +821,62 @@ impl Library {
         tree_of(named.iter().map(|(g, c)| (g.as_str(), c.as_str())))
     }
 
-    /// The animation that plays the other half of the H position the one
-    /// at `index` is a half of, in the same state: found by the game's
-    /// data, `AnimationInfo`'s pairs of controllers and AnimationLoader's
-    /// male and female controller of a position, never by names.
-    pub fn partner_of(&self, halves: &crate::dan_look::Halves, index: usize) -> Option<usize> {
-        let mine = self.entries.get(index).filter(|e| e.h)?;
-        let pairing = halves.pairing(&mine.position_controller())?;
-        self.entries.iter().position(|e| {
-            e.h && e.state == mine.state
-                && e.blended() == mine.blended()
-                && e.position_controller().eq_ignore_ascii_case(&pairing.partner)
-        })
+    /// The animations that play the other parts of the H position the one
+    /// at `index` is a part of, in the same state: found by the game's
+    /// data, the controllers `AnimationInfo` lists together, AiComi's own
+    /// lists and AnimationLoader's male and female controller of a
+    /// position, never by names.
+    pub fn partners_of(&self, halves: &crate::dan_look::Halves, index: usize) -> Vec<usize> {
+        let Some(mine) = self.entries.get(index).filter(|e| e.h) else {
+            return Vec::new();
+        };
+        let Some(pairing) = halves.pairing(&mine.position_controller()) else {
+            return Vec::new();
+        };
+        let plays = |controller: &str| {
+            self.entries.iter().position(|e| {
+                e.h && e.state == mine.state
+                    && e.blended() == mine.blended()
+                    && e.position_controller().eq_ignore_ascii_case(controller)
+            })
+        };
+        pairing.others.iter().filter_map(|p| plays(&p.controller)).collect()
     }
 
-    /// Every pair of halves of an H position in the list, as the indices
-    /// of her half and his, by the same data as [`Library::partner_of`].
-    /// A position AnimationLoader adds pairs as the H scenes play it; its
-    /// single clips, which fit one height each, are left to their groups.
-    pub fn pairs(&self, halves: &crate::dan_look::Halves) -> Vec<(usize, usize)> {
-        let pairs = |e: &Entry| e.h && (e.blended() || !is_al_group(e.group));
-        let mut by_half: std::collections::HashMap<(String, &str), usize> = std::collections::HashMap::new();
-        for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| pairs(e)) {
-            by_half
+    /// Every H position in the list, state by state, as the indices of
+    /// the parts that have it, the females' first, by the same data as
+    /// [`Library::partners_of`]. A position AnimationLoader adds is
+    /// listed as the H scenes play it; its single clips, which fit one
+    /// height each, are left to their groups.
+    pub fn positions(&self, halves: &crate::dan_look::Halves) -> Vec<Vec<usize>> {
+        let whole = |e: &Entry| e.h && (e.blended() || !is_al_group(e.group));
+        let mut by_part: std::collections::HashMap<(String, &str), usize> = std::collections::HashMap::new();
+        for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| whole(e)) {
+            by_part
                 .entry((e.position_controller().to_ascii_lowercase(), e.state.as_str()))
                 .or_insert(i);
         }
         let mut out = Vec::new();
-        for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| pairs(e)) {
-            let Some(pairing) = halves.pairing(&e.position_controller()).filter(|p| p.female) else {
-                continue;
-            };
-            if let Some(&his) = by_half.get(&(pairing.partner.clone(), e.state.as_str())) {
-                out.push((i, his));
+        for (i, e) in self.entries.iter().enumerate().filter(|(_, e)| whole(e)) {
+            let controller = e.position_controller();
+            let Some(cast) = halves.cast(&controller) else { continue };
+            let mut parts: Vec<usize> = cast
+                .parts
+                .iter()
+                .filter_map(|p| by_part.get(&(p.controller.clone(), e.state.as_str())).copied())
+                .collect();
+            // Once, with the first part that has the state.
+            if parts.len() > 1 && self.same_part(parts[0], i) {
+                parts[0] = i;
+                out.push(parts);
             }
         }
         out
+    }
+
+    fn same_part(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (&self.entries[a], &self.entries[b]);
+        a.state == b.state && a.position_controller().eq_ignore_ascii_case(&b.position_controller())
     }
 
     /// The animation CharaStudio has under these numbers.
@@ -939,7 +1026,7 @@ fn al_h_states<'a>(
 
 /// A controller's states in its order, each with the names of the clips
 /// its blend trees play.
-fn base_states(game: &Game, bundle: &str, controller: &str) -> Option<States> {
+pub(crate) fn base_states(game: &Game, bundle: &str, controller: &str) -> Option<States> {
     let object = game
         .assets
         .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)?;
@@ -1543,6 +1630,11 @@ const WORDS: &[(&str, &str)] = &[
 /// names join parts with) is kept, with full width forms made plain. A
 /// name with a word that is not known stays as the game has it.
 pub fn english(name: &str) -> String {
+    english_with(&[], name)
+}
+
+/// As [`english`], with words that are looked for first.
+pub(crate) fn english_with(words: &[(&str, &str)], name: &str) -> String {
     let plain: String = name
         .chars()
         .map(|c| match c {
@@ -1556,7 +1648,7 @@ pub fn english(name: &str) -> String {
     // The last thing written was a translated word.
     let mut after_word = false;
     while !rest.is_empty() {
-        if let Some((word, english)) = WORDS.iter().find(|(w, _)| rest.starts_with(w)) {
+        if let Some((word, english)) = words.iter().chain(WORDS).find(|(w, _)| rest.starts_with(w)) {
             after_word = true;
             if !out.is_empty() && !out.ends_with(' ') {
                 out.push(' ');
@@ -1817,6 +1909,26 @@ mod tests {
         assert_eq!(pose.over(), Some(("h/anim/female/00_00_00.unity3d", "kha_f_00")));
         // The groups and categories are the game's own, shared with Studio.
         assert_eq!(library.category_name(1, 100), "H foreplay: Stand");
+    }
+
+    #[test]
+    fn a_mans_part_plays_on_the_mans_base() {
+        let bundle = "h/anim/male/01_00_00.unity3d";
+        let row = [
+            "1",
+            "1",
+            "100",
+            "待機",
+            bundle,
+            "khh_f_base",
+            bundle,
+            "khh_m_49",
+            "Idle",
+        ];
+        let sheets = vec![("HAnime_00_01_100".to_owned(), sheet(&[&[], &[], &row]))];
+        let mut library = Library::default();
+        library.add_bundle(Some("00"), &sheets, &Source::Game, &|_| true);
+        assert_eq!(library.entries[0].controller, "khh_m_base");
     }
 
     #[test]
@@ -2139,25 +2251,26 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(
-            library.partner_of(&halves, at(1000, AL_BLENDED + 2)),
-            Some(at(999, AL_BLENDED + 2))
+            library.partners_of(&halves, at(1000, AL_BLENDED + 2)),
+            [at(999, AL_BLENDED + 2)]
         );
         let clip = library
             .entries
             .iter()
             .position(|e| e.group == 1000 && e.state == "M_OUT_Start" && !e.blended());
-        let his = library.partner_of(&halves, clip.unwrap()).map(|i| &library.entries[i]);
+        let his = library.partners_of(&halves, clip.unwrap());
+        let his = his.first().map(|&i| &library.entries[i]);
         assert!(his.is_some_and(|e| e.group == 999 && !e.blended() && e.state == "M_OUT_Start"));
-        let pairs = library.pairs(&halves);
+        let pairs = library.positions(&halves);
         assert_eq!(pairs.len(), 4);
         assert!(pairs
             .iter()
-            .all(|&(a, b)| library.entries[a].blended() && library.entries[b].blended()));
+            .all(|p| p.len() == 2 && p.iter().all(|&i| library.entries[i].blended())));
         // A position whose donor the game lacks has its clips alone.
         let mut bare = Library::default();
         bare.add_animation_loader(&positions, &|_| true, &|_, _| None);
         assert_eq!(bare.entries.len(), 60);
-        assert!(bare.pairs(&halves).is_empty());
+        assert!(bare.positions(&halves).is_empty());
         // The groups of her halves, by name.
         assert!(is_female_group("AL F houshi") && is_female_group("Female Service"));
         assert!(!is_female_group("AL M houshi") && !is_female_group("Male Service"));
@@ -2268,6 +2381,16 @@ mod tests {
             .unwrap_or_else(|e| panic!("{half:?}: {e:#}"));
             assert!(motion.duration() > 0.1 && motion.loops(), "{half:?}");
         }
+        // Only what its controller has is listed: this one comes in one size.
+        let states = |controller: &str| -> Vec<&str> {
+            let own = library.entries.iter().filter(|e| e.controller == controller);
+            own.map(|e| e.state.as_str()).collect()
+        };
+        let single = states("khe_m_05_00");
+        assert!(
+            single.is_empty() || single.contains(&"WLoop") && !single.contains(&"L_Idle"),
+            "{single:?}"
+        );
         // Positions only the H scenes list, Omega's.
         let free = library
             .entries
@@ -2279,15 +2402,24 @@ mod tests {
         // scenes' own.
         let halves = crate::dan_look::Halves::read(&game);
         let at = |e: &Entry| library.entries.iter().position(|x| x == e).unwrap();
-        assert_eq!(library.partner_of(&halves, at(her)), Some(at(his)));
+        assert_eq!(library.partners_of(&halves, at(her)), [at(his)]);
         let (mut female, mut paired) = (0, 0);
         for (i, e) in library.entries.iter().enumerate().filter(|(_, e)| e.h) {
             if halves.of(&e.position_controller()).is_some_and(|h| h.female) {
                 female += 1;
-                paired += usize::from(library.partner_of(&halves, i).is_some());
+                paired += usize::from(!library.partners_of(&halves, i).is_empty());
             }
         }
         eprintln!("{paired} of {female} female H halves have their partner");
+        let mut sizes: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        for parts in library.positions(&halves) {
+            *sizes.entry(parts.len()).or_default() += 1;
+        }
+        eprintln!("positions, state by state, by how many take part: {sizes:?}");
+        assert!(
+            sizes.contains_key(&3),
+            "two females with a male, two males with a female"
+        );
         assert!(paired * 10 >= female * 9, "{paired} of {female}");
     }
 
@@ -2359,7 +2491,8 @@ mod tests {
                 .iter()
                 .position(|e| e.group == 1000 && library.category_label(e.group, e.category) == name)
                 .unwrap();
-            let his = library.partner_of(&halves, her).map(|i| &library.entries[i]);
+            let his = library.partners_of(&halves, her);
+            let his = his.first().map(|&i| &library.entries[i]);
             assert_eq!(his.map(|e| e.bundle.as_str()), Some(him.bundle.as_str()), "{name}");
         }
     }
@@ -2410,15 +2543,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            library.partner_of(&halves, 0),
-            Some(3),
+            library.partners_of(&halves, 0),
+            [3],
             "by the controllers, not the names"
         );
-        assert_eq!(library.partner_of(&halves, 3), Some(0));
-        assert_eq!(library.partner_of(&halves, 2), None, "she has no strong loop here");
-        assert_eq!(library.pairs(&halves), [(0, 3)]);
+        assert_eq!(library.partners_of(&halves, 3), [0]);
+        assert!(
+            library.partners_of(&halves, 2).is_empty(),
+            "she has no strong loop here"
+        );
+        assert_eq!(library.positions(&halves), [[0, 3]]);
         let pairing = halves.pairing("KHS_F_00").unwrap();
-        assert!(pairing.female && pairing.partner == "khs_m_00");
+        assert!(pairing.female && pairing.others.len() == 1 && pairing.others[0].controller == "khs_m_00");
         assert!(pairing.pairs_with(&halves.pairing("khs_m_00").unwrap()));
         assert!(!pairing.pairs_with(&halves.pairing("khs_m_01").unwrap()));
         assert!(!pairing.pairs_with(&pairing));
@@ -2429,13 +2565,13 @@ mod tests {
         let her = (start..library.entries.len())
             .find(|&i| library.entries[i].group == 1000 && library.entries[i].state == "M_WLoop1")
             .unwrap();
-        let his = library.partner_of(&halves, her).unwrap();
+        let his = library.partners_of(&halves, her)[0];
         assert_eq!(
             (library.entries[his].group, library.entries[his].state.as_str()),
             (999, "M_WLoop1")
         );
         // Not an H animation: no partner.
         library.entries[0].h = false;
-        assert_eq!(library.partner_of(&halves, 0), None);
+        assert!(library.partners_of(&halves, 0).is_empty());
     }
 }

@@ -87,11 +87,11 @@ pub struct Entry {
     pub timing: Option<Timing>,
     /// Its place in CharaStudio's list, for the ones that come from it.
     listed: Option<usize>,
-    /// For a half of an H position, how its partner is found.
+    /// For a part of an H position, how the others are found.
     pub half: Option<rk_chara::dan_look::Pairing>,
-    /// For a whole H position, listed once for the pair: her half and
-    /// his, as their own groups list them.
-    pub partner: Option<Box<[Entry; 2]>>,
+    /// For a whole H position, listed once for everyone in it: each part
+    /// as its own group lists it, the females' first.
+    pub cast: Vec<Entry>,
     /// For a whole H position, its H mode (`rk_chara::dan_look::mode_label`).
     pub mode: Option<i32>,
 }
@@ -109,12 +109,12 @@ impl Entry {
         }
     }
 
-    /// What importing it copies: the animation, or both halves of a
+    /// What importing it copies: the animation, or every part of a
     /// position, each under the group and category it is listed in.
     pub fn picks(&self) -> Vec<Pick> {
-        match &self.partner {
-            Some(halves) => halves.iter().map(Entry::pick).collect(),
-            None => vec![self.pick()],
+        match self.cast.is_empty() {
+            true => vec![self.pick()],
+            false => self.cast.iter().map(Entry::pick).collect(),
         }
     }
 
@@ -171,7 +171,12 @@ pub struct Shown {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupChoice {
-    One(String),
+    /// A group by its name, among the H scenes' groups or the others: a
+    /// mod may give both a group of the same name.
+    One {
+        name: String,
+        h: bool,
+    },
     H,
     /// The positions of one H mode.
     Mode(i32),
@@ -180,7 +185,7 @@ pub enum GroupChoice {
 impl GroupChoice {
     fn takes(&self, entry: &Entry) -> bool {
         match self {
-            GroupChoice::One(name) => same_name(name, &entry.group),
+            GroupChoice::One { name, h } => entry.h == *h && same_name(name, &entry.group),
             GroupChoice::H => entry.h,
             GroupChoice::Mode(mode) => entry.group == POSITIONS && entry.mode == Some(*mode),
         }
@@ -257,7 +262,8 @@ pub fn source_rows(entries: &[Entry]) -> Vec<Node> {
     let rank = |source: &Source| match source {
         Source::Package(_) => 0,
         Source::Game => 1,
-        Source::Mod(_) => 2,
+        Source::Aicomi => 2,
+        Source::Mod(_) => 3,
     };
     sources.sort_by_key(|(source, name, _)| (rank(source), name.to_lowercase()));
     let mut rows = Vec::new();
@@ -334,7 +340,7 @@ pub fn tree(entries: &[Entry], shown: &Shown, unfolded: &HashSet<String>, source
         rows.extend(group_rows(&branch, 0, &shown.source, unfolded));
     }
     if !h.is_empty() {
-        let key = "group h scenes".to_owned();
+        let key = "h groups".to_owned();
         let open = unfolded.contains(&key);
         rows.push(Node {
             depth: 0,
@@ -365,8 +371,13 @@ pub fn tree(entries: &[Entry], shown: &Shown, unfolded: &HashSet<String>, source
 /// One group's rows: the group itself, and its categories a step
 /// further in while it is unfolded.
 fn group_rows(branch: &Branch, depth: usize, source: &Option<SourceChoice>, unfolded: &HashSet<String>) -> Vec<Node> {
-    let key = format!("group {}", branch.name.to_lowercase());
-    let group = Some(GroupChoice::One(branch.name.clone()));
+    // Only the H scenes' groups sit inside another row.
+    let h = depth > 0;
+    let key = format!("{}group {}", if h { "h " } else { "" }, branch.name.to_lowercase());
+    let group = Some(GroupChoice::One {
+        name: branch.name.clone(),
+        h,
+    });
     let mut rows = vec![Node {
         depth,
         label: branch.name.clone(),
@@ -491,9 +502,9 @@ pub fn matching(entries: &[Entry], shown: &Shown, filter: usize, search: &str) -
 
 /// The entries of CharaStudio's list as read from what is installed, with
 /// the sources' names as they show. `only` keeps one source's. With the
-/// H positions' `halves`, each half knows its partner, and each position
-/// whose two halves are both listed is listed once more as a whole, in
-/// [`POSITIONS`] under her half's category.
+/// H positions' `halves`, each part knows the others, and each position
+/// with two or more of its parts listed is listed once more as a whole,
+/// in [`POSITIONS`] under its first part's category.
 pub fn listed(
     library: &Library,
     only: Option<&Source>,
@@ -527,25 +538,27 @@ pub fn listed(
             timing: e.timing,
             listed: Some(i),
             half: halves.filter(|_| e.h).and_then(|h| h.pairing(&e.position_controller())),
-            partner: None,
+            cast: Vec::new(),
             mode: None,
         }
     };
     let takes = |i: usize| only.is_none_or(|o| *o == library.entries[i].source);
     let mut out: Vec<Entry> = (0..library.entries.len()).filter(|&i| takes(i)).map(entry).collect();
     if let Some(halves) = halves {
-        for (her, his) in library.pairs(halves) {
-            if takes(her) && takes(his) {
-                let mode = halves
-                    .of(&library.entries[her].position_controller())
-                    .map(|h| h.position.0);
-                out.push(Entry {
-                    group: POSITIONS.to_owned(),
-                    partner: Some(Box::new([entry(her), entry(his)])),
-                    mode,
-                    ..entry(her)
-                });
+        for parts in library.positions(halves) {
+            if !parts.iter().all(|&i| takes(i)) {
+                continue;
             }
+            let first = parts[0];
+            let mode = halves
+                .cast(&library.entries[first].position_controller())
+                .map(|c| c.mode);
+            out.push(Entry {
+                group: POSITIONS.to_owned(),
+                cast: parts.into_iter().map(entry).collect(),
+                mode,
+                ..entry(first)
+            });
         }
     }
     out
@@ -576,7 +589,7 @@ pub fn package_files(dir: &Path, id: &str, name: &str) -> Vec<Entry> {
             half: file.meta.pairing(),
             from: From::File(file.path),
             listed: None,
-            partner: None,
+            cast: Vec::new(),
             mode: None,
         })
         .collect()
@@ -683,7 +696,7 @@ fn list_all(
         let info = rk_vfs::index::mod_info(file);
         Source::Mod(info.map_or_else(String::new, |m| if m.name.trim().is_empty() { m.guid } else { m.name }))
     });
-    let halves = rk_chara::dan_look::Halves::read(game);
+    let halves = rk_chara::dan_look::Halves::read_all(game);
     let mut entries = listed(&library, only.as_ref(), &name_of, Some(&halves));
     if only.is_none() {
         for (id, name, dir) in packages {
@@ -915,7 +928,14 @@ impl Importer {
             Some(project) => {
                 let folder = st.animation_folder();
                 let game = self.games.get(&project.mods_dir()).ok();
-                let done = animations::import(&st.project, game, &picks, &folder, self.by_category);
+                let done = animations::import(
+                    &st.project,
+                    game,
+                    &picks,
+                    &folder,
+                    self.by_category,
+                    &Default::default(),
+                );
                 st.imported_animations(done, &folder);
             }
             None => st.import_animations(&picks, self.by_category),
@@ -980,6 +1000,8 @@ fn preview_content(st: &State) -> Option<Content> {
             clothes,
             liquid,
             liquid_clothes,
+            sweat,
+            wetness,
             ..
         } => Some(Content::Character {
             card: st.project.resolve(card),
@@ -998,6 +1020,8 @@ fn preview_content(st: &State) -> Option<Content> {
             clothes: *clothes,
             liquid: *liquid,
             liquid_clothes: *liquid_clothes,
+            sweat: *sweat,
+            wetness: *wetness,
             game_skirts: Vec::new(),
             skirt_kinds: Vec::new(),
             file_animation: None,
@@ -1084,6 +1108,9 @@ impl Importer {
                 dt,
                 time: preview.seconds,
                 solo: None,
+                physics: [false; 4],
+                map: false,
+                eyes: true,
             },
             &mut preview.log,
         );
@@ -1469,7 +1496,7 @@ fn list_pane(ui: &mut Ui, k: &Look, w: &mut Importer, area: Rect, reading: bool,
                     glyph(p, k, mark.center(), icon::CHECK, 10.0, color);
                 }
                 let fixed = entry.timing.map(|timing| timing.is_static());
-                let g = if entry.partner.is_some() {
+                let g = if !entry.cast.is_empty() {
                     icon::USERS
                 } else if fixed == Some(true) {
                     crate::kinds::Kind::Pose.glyph()
@@ -1648,7 +1675,7 @@ mod tests {
             listed: None,
             h: false,
             half: None,
-            partner: None,
+            cast: Vec::new(),
             mode: None,
         }
     }
@@ -1796,6 +1823,30 @@ mod tests {
     }
 
     #[test]
+    fn a_group_of_one_name_among_both_kinds_is_two_rows() {
+        let mut all = entries();
+        all.push(entry("Wave", "CUSTOM", "Hands", Source::Game, 1.0));
+        all.push(h_entry("Hold", "CUSTOM", "Stand", 2.0));
+        let unfolded: HashSet<String> = ["h groups".to_owned()].into();
+        let rows = tree(&all, &Shown::default(), &unfolded, true);
+        let custom: Vec<&Node> = rows.iter().filter(|n| n.label == "CUSTOM").collect();
+        let [plain, h] = custom[..] else {
+            panic!("two rows: {custom:?}");
+        };
+        assert_ne!(plain.key, h.key, "each row has its own id");
+        let names = |row: &Node| -> Vec<String> {
+            all.iter()
+                .filter(|e| row.shows.takes(e))
+                .map(|e| e.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            (names(plain), names(h)),
+            (vec!["Wave".to_owned()], vec!["Hold".to_owned()])
+        );
+    }
+
+    #[test]
     fn the_h_scenes_groups_sit_under_one_row() {
         let mut all = entries();
         all.push(h_entry("Stand 1", "H foreplay", "Stand", 2.0));
@@ -1817,8 +1868,8 @@ mod tests {
             ]
         );
         // Unfolded it holds its groups, and those their categories.
-        unfolded.insert("group h scenes".to_owned());
-        unfolded.insert("group h foreplay".to_owned());
+        unfolded.insert("h groups".to_owned());
+        unfolded.insert("h group h foreplay".to_owned());
         let rows = tree(&all, &Shown::default(), &unfolded, true);
         assert_eq!(
             &labels(&rows)[7..],
@@ -1861,8 +1912,8 @@ mod tests {
             position("Hand", "Stand", 1),
         ];
         let mut unfolded = HashSet::new();
-        unfolded.insert("group h scenes".to_owned());
-        unfolded.insert(format!("group {}", POSITIONS.to_lowercase()));
+        unfolded.insert("h groups".to_owned());
+        unfolded.insert(format!("h group {}", POSITIONS.to_lowercase()));
         let rows = tree(&all, &Shown::default(), &unfolded, false);
         // The modes in the game's order, folded, with nothing of the
         // categories beside them.
@@ -1984,10 +2035,13 @@ mod tests {
             controllers,
             [("khh_f_base", "khh_f_00>khh_f_60"), ("khh_m_base", "khh_m_00>khh_m_60")]
         );
-        assert!(picks[1].half.as_ref().is_some_and(|h| !h.female && h.partner == female));
+        assert!(picks[1]
+            .half
+            .as_ref()
+            .is_some_and(|h| !h.female && h.others.len() == 1 && h.others[0].controller == female));
         // Under the H scenes' row, beside the halves' own groups.
         let mut unfolded = HashSet::new();
-        unfolded.insert("group h scenes".to_owned());
+        unfolded.insert("h groups".to_owned());
         let rows = tree(&entries, &Shown::default(), &unfolded, false);
         let groups: Vec<&str> = rows.iter().filter(|n| n.depth == 1).map(|n| n.label.as_str()).collect();
         assert_eq!(groups, ["AL M houshi", "AL F houshi", POSITIONS]);

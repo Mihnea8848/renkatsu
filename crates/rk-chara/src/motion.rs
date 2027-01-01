@@ -17,6 +17,7 @@
 //! it is told and stays there), layers beyond the first, curves that are
 //! not a transform's, and inverse kinematics.
 
+use crate::aicomi::rig::Retarget;
 use crate::scene::{Scene, Trs};
 use anyhow::{Context, Result};
 use glam::{Quat, Vec3};
@@ -31,11 +32,29 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default)]
 pub struct Skeleton {
     by_hash: HashMap<u32, usize>,
+    /// The way the other game's clips take.
+    retarget: Option<Arc<Retarget>>,
 }
 
 impl Skeleton {
     /// Every node below `root`, under the CRC-32 of its path from there.
     pub fn of(scene: &Scene, root: usize) -> Skeleton {
+        Skeleton {
+            by_hash: Skeleton::paths(scene, root),
+            retarget: None,
+        }
+    }
+
+    /// As [`Skeleton::of`], and clips of Koikatsu play on AiComi's skeleton
+    /// and the other way round.
+    pub fn of_any(scene: &Scene, root: usize) -> Skeleton {
+        Skeleton {
+            retarget: Retarget::of(scene, root).map(Arc::new),
+            ..Skeleton::of(scene, root)
+        }
+    }
+
+    fn paths(scene: &Scene, root: usize) -> HashMap<u32, usize> {
         let mut by_hash = HashMap::new();
         let mut stack: Vec<(usize, String)> = scene.nodes[root]
             .children
@@ -48,7 +67,7 @@ impl Skeleton {
             }
             by_hash.entry(crc32(path.as_bytes())).or_insert(node);
         }
-        Skeleton { by_hash }
+        by_hash
     }
 
     pub fn node(&self, path_hash: u32) -> Option<usize> {
@@ -130,6 +149,15 @@ impl Motion {
 
     /// Binds the motion to a skeleton.
     pub fn bind(&self, skeleton: &Skeleton) -> Bound {
+        let paths = || self.clips.iter().flat_map(|(c, _)| &c.bindings).map(|b| b.path);
+        if let Some(retarget) = skeleton.retarget.as_ref().filter(|r| r.tells(paths())) {
+            // What the clip holds beyond the joints has no counterpart.
+            return Bound {
+                unbound: 0,
+                retarget: Some(retarget.clone()),
+                ..self.bind(retarget.skeleton())
+            };
+        }
         let mut unbound = 0;
         let clips = self
             .clips
@@ -152,7 +180,11 @@ impl Motion {
                 }
             })
             .collect();
-        Bound { clips, unbound }
+        Bound {
+            clips,
+            unbound,
+            retarget: None,
+        }
     }
 }
 
@@ -231,6 +263,9 @@ pub struct Bound {
     clips: Vec<BoundClip>,
     /// Curves whose bone the skeleton does not have.
     pub unbound: usize,
+    /// The clips are not of the skeleton's game: they write to the
+    /// stand-in.
+    retarget: Option<Arc<Retarget>>,
 }
 
 impl Bound {
@@ -239,8 +274,21 @@ impl Bound {
         self.clips.iter().map(|c| c.tracks.len()).max().unwrap_or(0)
     }
 
+    /// Whether the motion moves the joints but not the bones they drive.
+    pub fn needs_helpers(&self) -> bool {
+        self.retarget.is_some()
+    }
+
     /// The nodes the motion writes.
     pub fn nodes(&self) -> Vec<usize> {
+        let written = self.written();
+        match &self.retarget {
+            Some(retarget) => retarget.moved(&written),
+            None => written,
+        }
+    }
+
+    fn written(&self) -> Vec<usize> {
         let mut nodes: Vec<usize> = self
             .clips
             .iter()
@@ -256,6 +304,15 @@ impl Bound {
     /// scales as sums, rotations as a sum of quaternions turned to the
     /// same side and made unit length again.
     pub fn apply(&self, scene: &mut Scene, phase: f32) {
+        let Some(retarget) = &self.retarget else {
+            return self.write(scene, phase);
+        };
+        let mut stand_in = retarget.stand_in();
+        self.write(&mut stand_in, phase);
+        retarget.carry(&stand_in, &self.written(), scene);
+    }
+
+    fn write(&self, scene: &mut Scene, phase: f32) {
         let total: f32 = self.clips.iter().map(|c| c.weight).sum();
         if total <= 0.0 {
             return;
@@ -352,6 +409,9 @@ pub struct Parameters {
     /// animation (`Studio.OICharInfo.animeOptionParam`), which take the
     /// place of `height` and `Breast`; none plays at the body's own.
     pub options: Option<[f32; 2]>,
+    /// The height of the other female, where two females play together:
+    /// both games give it to each as `height1`.
+    pub other: Option<f32>,
 }
 
 /// The parameters the H scenes' two animation options drive, in order,
@@ -367,7 +427,7 @@ impl Parameters {
         Parameters {
             height: shape_value_body.first().copied().unwrap_or(0.5),
             breast: shape_value_body.get(4).copied().unwrap_or(0.5),
-            options: None,
+            ..Default::default()
         }
     }
 
@@ -390,7 +450,9 @@ impl Parameters {
         }
         match name {
             "height" => Some(self.height),
-            "Breast" => Some(self.breast),
+            "height1" => self.other,
+            // AiComi's controllers write it small.
+            "Breast" | "breast" => Some(self.breast),
             _ => None,
         }
     }
@@ -490,6 +552,8 @@ pub(crate) fn stack<T>(layers: impl IntoIterator<Item = Vec<(String, T)>>) -> BT
 pub(crate) fn replacements(game: &Game, over: Override) -> Result<BTreeMap<String, ObjRef>> {
     let mut read = Vec::new();
     for (bundle, controller) in layers(over) {
+        let place = crate::aicomi::animations::place(game, bundle)?;
+        let (game, bundle) = (place.game(), place.bundle());
         let object = game
             .assets
             .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
@@ -520,21 +584,35 @@ pub fn load(
     over: Override,
     parameters: &Parameters,
 ) -> Result<Motion> {
+    let instead = replacements(game, over)?;
+    let place = crate::aicomi::animations::place(game, bundle)?;
+    let (game, bundle) = (place.game(), place.bundle());
     let object = game
         .assets
         .find(bundle, controller, Some(class::ANIMATOR_CONTROLLER), None)
         .with_context(|| format!("no animator controller {controller} in {bundle}"))?;
-    let read = AnimatorController::read(&object.read()?)?;
-    let instead = replacements(game, over)?;
+    of_controller(game, &object, state, &instead, parameters)
+}
+
+/// As [`load`], from a controller at hand, such as a prefab's own.
+pub fn of_controller(
+    game: &Game,
+    controller: &ObjRef,
+    state: &str,
+    instead: &BTreeMap<String, ObjRef>,
+    parameters: &Parameters,
+) -> Result<Motion> {
+    let read = AnimatorController::read(&controller.read()?)?;
+    let name = controller.name();
     resolve(&read, state, parameters, &mut |index| {
         let pointer = *read
             .clips
             .get(index)
-            .with_context(|| format!("controller {controller} has no clip {index}"))?;
+            .with_context(|| format!("controller {name} has no clip {index}"))?;
         let clip = game
             .assets
-            .deref(&object.file, pointer)
-            .with_context(|| format!("a clip of {controller} is missing from {bundle}"))?;
+            .deref(&controller.file, pointer)
+            .with_context(|| format!("a clip of {name} is missing"))?;
         let clip = instead.get(&clip.name()).unwrap_or(&clip);
         Ok(Arc::new(AnimationClip::read(&clip.read()?)?))
     })
@@ -835,5 +913,15 @@ mod tests {
         })
         .unwrap();
         assert_eq!(motion.clips.iter().map(|c| c.1).collect::<Vec<f32>>(), [0.25, 0.75]);
+        // Without the option it is the other female's height.
+        let beside = Parameters {
+            other: Some(0.5),
+            ..parameters
+        };
+        let motion = resolve(&named, "stand", &beside, &mut |i| {
+            Ok(Arc::new(still(i as f32, 1.0, false)))
+        })
+        .unwrap();
+        assert_eq!(motion.clips.iter().map(|c| c.1).collect::<Vec<f32>>(), [0.5, 0.5]);
     }
 }

@@ -1,4 +1,8 @@
-# Renkatsu
+<h1 align="center">
+  <img src="docs/images/logo.svg" alt="Renkatsu" width="640">
+</h1>
+
+<div align="center">
 
 [![Latest release](https://img.shields.io/github/v/release/Mihnea8848/renkatsu?label=latest)](https://github.com/Mihnea8848/renkatsu/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Mihnea8848/renkatsu/total)](https://github.com/Mihnea8848/renkatsu/releases)
@@ -8,16 +12,19 @@
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/mihnea8848)
 
+</div>
+
 Renkatsu Studio is a scene editor for Koikatsu characters. Bring in your
 cards, dress and animate them, put them in CharaStudio's maps, light the
 scene and make your pictures, in a modern editor that runs on Windows and
 Linux. Your characters look the way they do in the game, mods and plugin
 data included.
 
-You don't need Koikatsu. On first start Renkatsu offers Starter Content,
-the game's own characters, clothing, animations and maps, as a free
-download. If you have the game, Renkatsu reads your cards and mods from it
-too, and never changes it.
+You don't need Koikatsu. Renkatsu comes with the game's vanilla character
+content: bodies, faces, hair, clothes and accessories. On first start it
+offers Starter Content, the game's default characters, animations and
+maps, as a free download. If you have the game, Renkatsu reads your cards,
+mods and maps from it too, and never changes it.
 
 <p align="center">
   <img src="docs/images/classroom.png" alt="Renkatsu-Chan sitting on a desk in a classroom at sunset" width="900">
@@ -148,8 +155,9 @@ lighting than the game has.
 
 - Hand shapes, facial expressions and gaze can't be posed yet, and
   CharaStudio's pose files can't be imported
-- Without a Koikatsu install, characters come from Starter Content only.
-  Cards that use mods need the mods, which come with a Koikatsu install
+- Without a Koikatsu install, characters are built from the vanilla
+  content Renkatsu comes with. Cards that use mods need the mods, which
+  come with a Koikatsu install
 - Maps from mods are not read yet
 - Koikatsu Sunshine content is not supported
 
@@ -235,9 +243,8 @@ The latest version is 0.4.1, on the
 ## Requirements
 
 - Windows or Linux, and a GPU with Vulkan or DirectX 12
-- Characters come from Starter Content (a download Renkatsu offers on
-  first start) or from your own Koikatsu install, which Renkatsu reads and
-  never changes
+- Characters are built from the vanilla content Renkatsu comes with, or
+  from your own Koikatsu install, which Renkatsu reads and never changes
 - To build from source, Rust 1.95. `rustup` installs it on its own from
   `rust-toolchain.toml`
 - To build from source on Linux, the ALSA development files too
@@ -249,16 +256,25 @@ Download Renkatsu from the
 [releases page](https://github.com/Mihnea8848/renkatsu/releases):
 
 - Windows: `Renkatsu-<version>-windows-x64-setup.exe` installs Renkatsu
-  Studio with a Start menu entry. A portable `.zip` is there too
+  Studio for your user, with a Start menu entry and an optional desktop
+  icon. The list of installed apps removes it. A portable `.zip` is there
+  too
 - Linux: `Renkatsu-<version>-linux-x86_64-installer` installs Renkatsu
   Studio for your user (run it after `chmod +x`, or open it from the file
   manager), with an application menu entry and an optional desktop
-  shortcut. `uninstall.sh` in `~/.local/share/renkatsu/app` removes it. The
+  icon. `uninstall.sh` in `~/.local/share/renkatsu/app` removes it. The
   portable `.tar.gz` holds the same programs with an `install.sh`
 
-Both include the `rk` command line tools, and both installers can download
-Starter Content: Characters & Clothing on the way. Renkatsu Studio also
-offers it in the project selector and in Window, Packages.
+Both include `renkatsu-player`, which plays a project's game, the `rk`
+command line tools and the vanilla character content of Koikatsu and
+AiComi, packed: each download is about 1.3 GB,
+and the content takes about 2.3 GB once unpacked. The installers unpack
+it; a portable copy does at its first start. Updates download only the
+programs, and the content only when it changes. Both installers can
+download Starter Content on the way: characters, animations and maps.
+Renkatsu Studio also offers it in the project selector and in Window,
+Packages. With `--silent` the installers run without a window, and
+`--folder DIR` and `--starter ID` choose the folder and what to download.
 
 To build from source instead:
 
@@ -269,8 +285,8 @@ cargo install --path crates/rk-studio
 cargo install --path crates/rk-cli
 ```
 
-This puts `renkatsu` (the studio) and `rk` in Cargo's bin folder
-(`~/.cargo/bin`).
+This puts `renkatsu` (the studio), `renkatsu-player` and `rk` in Cargo's
+bin folder (`~/.cargo/bin`).
 
 ## Configuration
 
@@ -289,10 +305,17 @@ A `renkatsu.toml` in the folder you run the tools from, or the
 ## Usage
 
 Start Renkatsu Studio from the Start menu or application menu, or run
-`renkatsu`. `renkatsu --project path/to/project` opens a project directly.
+`renkatsu`. `renkatsu --project path/to/project` opens a project directly,
+and `renkatsu-player --project path/to/project` plays its game in a window
+without the studio.
 
 Packages bring content to every project;
 [docs/packages.md](docs/packages.md) explains how to make your own.
+
+A project can also hold a story with choices, played in its scenes;
+[docs/stories.md](docs/stories.md) explains how to write one. All guides,
+with the coding guide and its reference, are listed in
+[docs/README.md](docs/README.md).
 
 ### Command line tools
 
@@ -414,6 +437,7 @@ The code is split into crates, each with one job:
 | `rk-unityfs` | Unity asset bundle reader |
 | `rk-vfs` | Index of game files and zipmods, item lists, ID lookup |
 | `rk-chara` | Builds a character from a card |
+| `rk-script` | Story scripts: Ren'Py's language, with a real Python |
 | `rk-ik` | Inverse kinematics as CharaStudio solves it |
 | `rk-map` | CharaStudio's maps |
 | `rk-asset` | Renkatsu's own asset files |
@@ -422,7 +446,7 @@ The code is split into crates, each with one job:
 | `rk-core` | Shared configuration |
 | `rk-cli` | Command line tools |
 | `rk-studio` | Renkatsu Studio, the editor |
-| `rk-installer` | The Linux installer |
+| `rk-installer` | The installer for Linux and Windows |
 
 ## Contributing
 
@@ -459,6 +483,9 @@ The interface font, Open Sans, is under the SIL Open Font License 1.1, in
 [LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt).
 
 The Renkatsu repository holds no game files, apart from four small
-headers needed to decode the game's sounds. Starter Content, a separate
-download, carries Koikatsu's own vanilla character content, animations,
-maps and default characters, without mods, community cards or voices.
+headers needed to decode the game's sounds. Renkatsu's downloads carry
+the vanilla character content of Koikatsu and AiComi, built into each
+release from game installs with `rk package builtin` and
+`rk package builtin-aicomi`. Starter Content, a separate
+download, carries the game's animations, maps and default characters.
+Neither has mods, community cards or voices.

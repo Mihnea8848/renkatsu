@@ -18,7 +18,7 @@
 //! ClothingUnlocker, ClothingBlendShape, Accessory States) keep what the
 //! card had on a partial load, which is what the plugins end up with there.
 
-use rk_card::{AccessoryPart, Card, CoordinateFile, ExtData, PluginData, Value};
+use rk_card::{Accessories, AccessoryPart, Card, Clothes, CoordinateFile, ExtData, PluginData, Value};
 use serde::{Deserialize, Serialize};
 
 /// Which accessory slots of a file are taken.
@@ -43,7 +43,7 @@ impl Slots {
 }
 
 /// What of a file is put on: CoordinateLoadOption's toggles and options.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parts {
     /// The garments, in the game's order (`ChaFileDefine.ClothesKind`).
     pub clothes: [bool; 9],
@@ -54,6 +54,10 @@ pub struct Parts {
     /// Hair accessories stay where they are when replacing ("lock hair
     /// accessories").
     pub keep_hair: bool,
+    /// The hairstyle and the makeup of a file whose outfit has its own
+    /// (`import::Outfit::has_looks`).
+    pub hair: bool,
+    pub makeup: bool,
 }
 
 impl Default for Parts {
@@ -70,6 +74,8 @@ impl Parts {
             accessories: Slots::All,
             add: false,
             keep_hair: false,
+            hair: false,
+            makeup: false,
         }
     }
 
@@ -152,21 +158,41 @@ pub fn outfit_accessories(card: &Card, outfit: usize) -> Vec<AccessoryPart> {
     )
 }
 
+/// An accessory slot, of whatever game's outfit.
+pub trait Slot: Clone {
+    /// How many slots the game gives every outfit.
+    const FEWEST: usize;
+    fn empty() -> Self;
+    fn is_empty(&self) -> bool;
+}
+
+impl Slot for AccessoryPart {
+    const FEWEST: usize = 20;
+
+    fn empty() -> Self {
+        Self::default()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.is_empty()
+    }
+}
+
 /// `ChangeAccessories`: places the ticked file slots in the card's list and
 /// says which went where. `is_hair` tells whether a card slot holds a hair
 /// accessory.
-pub fn place_accessories(
-    target: &mut Vec<AccessoryPart>,
-    source: &[AccessoryPart],
+pub fn place_accessories<S: Slot>(
+    target: &mut Vec<S>,
+    source: &[S],
     parts: &Parts,
     is_hair: &mut dyn FnMut(usize) -> bool,
 ) -> Vec<(usize, usize)> {
     let mut moves = Vec::new();
     if target.len() < source.len() {
-        target.resize_with(source.len(), AccessoryPart::default);
+        target.resize_with(source.len(), S::empty);
     }
     let mut queue: Vec<usize> = Vec::new();
-    let change = |target: &mut Vec<AccessoryPart>, moves: &mut Vec<(usize, usize)>, from: usize, to: usize| {
+    let change = |target: &mut Vec<S>, moves: &mut Vec<(usize, usize)>, from: usize, to: usize| {
         if source[from].is_empty() && target[to].is_empty() {
             return;
         }
@@ -202,7 +228,7 @@ pub fn place_accessories(
         change(target, &mut moves, from, to);
     }
     for from in queue {
-        target.push(AccessoryPart::default());
+        target.push(S::empty());
         let to = target.len() - 1;
         change(target, &mut moves, from, to);
     }
@@ -210,10 +236,10 @@ pub fn place_accessories(
     moves
 }
 
-/// Trailing empty slots past the game's twenty are dropped
+/// Trailing empty slots past the game's own are dropped
 /// (`MoreAccessories_Support.CopyMoreAccessoriesData`).
-fn trim(list: &mut Vec<AccessoryPart>) {
-    while list.len() > 20 && list.last().is_some_and(AccessoryPart::is_empty) {
+fn trim<S: Slot>(list: &mut Vec<S>) {
+    while list.len() > S::FEWEST && list.last().is_some_and(S::is_empty) {
         list.pop();
     }
 }
@@ -294,6 +320,57 @@ fn set_plugins(card: &mut ExtData, file: &ExtData, m: &Merge) {
         crate::clothing_blend_shape::set_outfit(card, file, m);
         crate::accessory_states::set_outfit(card, file, m);
     }
+}
+
+/// Takes parts off one of the card's outfits.
+pub fn take_off(game: &rk_vfs::Game, card: &mut Card, outfit: usize, parts: &Parts) {
+    let Some(worn) = card.coordinates.get(outfit) else {
+        return;
+    };
+    let slots = outfit_accessories(card, outfit).len();
+    let nothing = CoordinateFile {
+        image_len: 0,
+        version: String::new(),
+        name: String::new(),
+        coordinate: rk_card::Coordinate {
+            clothes: Clothes {
+                parts: vec![Default::default(); 9],
+                sub_parts_id: vec![0; 3],
+                ..Default::default()
+            },
+            accessory: Accessories {
+                parts: vec![AccessoryPart::empty(); slots],
+                ..Default::default()
+            },
+            enable_makeup: worn.enable_makeup,
+            makeup: worn.makeup.clone(),
+        },
+        ext: ExtData::new(),
+    };
+    let load = Load {
+        file: &nothing,
+        outfit,
+        parts: parts.clone(),
+    };
+    apply(card, &[load], &mut |card, outfit, slot| {
+        is_hair_accessory(game, card, outfit, slot)
+    });
+}
+
+/// A character with every slider in the middle and nothing on.
+pub fn bare(male: bool) -> Card {
+    let nothing = CoordinateFile {
+        image_len: 0,
+        version: String::new(),
+        name: String::new(),
+        coordinate: Default::default(),
+        ext: ExtData::new(),
+    };
+    let mut card = as_card(&nothing);
+    card.face.shape_value_face = vec![0.5; 52];
+    card.body.shape_value_body = vec![0.5; 44];
+    card.parameter = Value::Map(vec![("sex".into(), i32::from(!male).into())]);
+    card
 }
 
 /// The card a lone outfit file stands for: one outfit, the file's, and
@@ -648,6 +725,7 @@ pub(crate) mod tests {
             accessories: slots,
             add,
             keep_hair,
+            ..Parts::whole()
         }
     }
 

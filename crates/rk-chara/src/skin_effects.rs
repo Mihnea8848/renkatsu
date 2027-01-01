@@ -14,6 +14,7 @@
 
 use crate::compose;
 use crate::scene::Image;
+use crate::skin_layout::Layout;
 use std::sync::{Arc, OnceLock};
 
 /// An effect of the plugin.
@@ -236,14 +237,16 @@ pub fn any(levels: &Levels, face: bool) -> bool {
 
 /// Lays the effects of the face (or else the body) over a skin texture
 /// that already has the card's overlay, in the plugin's order; `None`
-/// while none of them is on.
-pub fn paint(base: &Image, levels: &Levels, face: bool) -> Option<Image> {
+/// while none of them is on. `layout` where the skin is not laid out as the
+/// pictures are.
+pub fn paint(base: &Image, levels: &Levels, face: bool, layout: Option<&Layout>) -> Option<Image> {
     let mut out: Option<Image> = None;
     for (i, (effect, &level)) in EFFECTS.iter().zip(levels).enumerate() {
         if effect.face != face {
             continue;
         }
         if let Some(over) = picture(i, level) {
+            let over = layout.map_or(over.clone(), |l| Arc::new(l.carry(&over)));
             out = Some(compose::blend(out.as_ref().unwrap_or(base), &over));
         }
     }
@@ -271,10 +274,10 @@ mod tests {
         levels[9] = 2;
         assert!(any(&levels, true) && !any(&levels, false), "tears are on the face");
         let base = compose::clear(8, 8, "face");
-        assert!(paint(&base, &Levels::default(), true).is_none());
-        assert!(paint(&base, &levels, false).is_none(), "no body effect is on");
+        assert!(paint(&base, &Levels::default(), true, None).is_none());
+        assert!(paint(&base, &levels, false, None).is_none(), "no body effect is on");
         assert_eq!(
-            paint(&base, &levels, true).map(|i| i.width),
+            paint(&base, &levels, true, None).map(|i| i.width),
             Some(1024),
             "the picture's detail is kept"
         );

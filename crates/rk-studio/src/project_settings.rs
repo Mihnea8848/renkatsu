@@ -5,18 +5,22 @@
 //! a game, kept in its project file and saved as soon as it changes. The
 //! user's own settings are in Preferences.
 
-use crate::project::{GameSettings, Project};
+use crate::dialogs::Pick;
+use crate::project::{GameSettings, Picture, Project};
 use crate::properties::row;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, hair_v, Marker};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
+use std::path::Path;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 6] = [
+    ("Project", icon::CUBE),
     ("Game", icon::GAME_CONTROLLER),
-    ("Window", icon::APP_WINDOW),
-    ("Text and sound", icon::SPEAKER_HIGH),
+    ("Window", icon::MONITOR),
+    ("User Interface", icon::APP_WINDOW),
+    ("Text and Sound", icon::SPEAKER_HIGH),
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
 
@@ -36,7 +40,10 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     let scenes = st.project.scenes();
     let mut chosen = st.project_settings_page;
     widgets::modal_window(ctx, k, "Project Settings", 640.0, &mut open, |ui| {
-        paged(ui, k, &PAGES, &mut chosen, |ui, i| page(ui, k, st, i, &scenes));
+        paged(ui, k, &PAGES, &mut chosen, |ui, i| match i {
+            0 => project_page(ui, k, st),
+            _ => page(ui, k, st, i, &scenes),
+        });
     });
     st.project_settings_page = chosen;
     st.project_settings_open = open;
@@ -47,20 +54,96 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
     }
 }
 
-/// One page's rows.
+/// The project itself: its name and the pictures the home page shows.
+fn project_page(ui: &mut Ui, k: &Look, st: &mut State) {
+    let id = ui.id().with("project page");
+    text_row(ui, k, id, "Name", &mut st.project.file.name);
+    let (icon, cover) = (st.project.file.icon.clone(), st.project.file.cover.clone());
+    for (which, name, file) in [(Picture::Icon, "Icon", icon), (Picture::Cover, "Cover", cover)] {
+        let file = file.map(|f| st.project.root.join(f));
+        match picture_row(ui, k, id.with(name), name, file.as_deref()) {
+            Some(PictureAsk::Choose) => {
+                let what = match which {
+                    Picture::Icon => Pick::Icon,
+                    Picture::Cover => Pick::Cover,
+                };
+                st.pick(what, None, ui.ctx());
+            }
+            Some(PictureAsk::Remove) => {
+                if let Err(e) = st.project.set_picture(which, None) {
+                    st.log.error(format!("The picture could not be removed: {e:#}"));
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+enum PictureAsk {
+    Choose,
+    Remove,
+}
+
+/// A picture of the project, with the buttons that choose and remove it.
+fn picture_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, file: Option<&Path>) -> Option<PictureAsk> {
+    let mut ask = None;
+    ruled(ui, k, name, None, |ui, rect| {
+        let shown = file.and_then(|f| texture(ui.ctx(), f));
+        let mut left = rect.left();
+        if let Some(shown) = &shown {
+            let size = shown.size_vec2() * (rect.height() / shown.size_vec2().y);
+            let picture = Rect::from_min_size(rect.min, size);
+            ui.painter()
+                .image(shown.id(), picture, crate::selector::WHOLE, egui::Color32::WHITE);
+            left = picture.right() + 6.0;
+        }
+        let mut choose = rect.with_min_x(left);
+        if file.is_some() {
+            let remove = choose.with_min_x(rect.right() - 78.0);
+            choose.max.x = remove.left() - 4.0;
+            if widgets::action_button(ui, k, remove, id.with("remove"), None, "Remove", true).clicked() {
+                ask = Some(PictureAsk::Remove);
+            }
+        }
+        let text = if file.is_some() { "Change" } else { "Choose" };
+        if widgets::action_button(ui, k, choose, id.with("choose"), Some(icon::IMAGE), text, true).clicked() {
+            ask = Some(PictureAsk::Choose);
+        }
+    });
+    ask
+}
+
+/// The texture of a picture file, read again when the file changes.
+pub(crate) fn texture(ctx: &egui::Context, file: &Path) -> Option<egui::TextureHandle> {
+    let written = std::fs::metadata(file).ok()?.modified().ok()?;
+    let id = egui::Id::new(("project picture", file));
+    let known = ctx.data(|d| d.get_temp::<(std::time::SystemTime, egui::TextureHandle)>(id));
+    if let Some((_, texture)) = known.filter(|(of, _)| *of == written) {
+        return Some(texture);
+    }
+    let picture = crate::library::picture(file)?;
+    let texture = ctx.load_texture(file.display().to_string(), picture, crate::library::SHRUNK);
+    ctx.data_mut(|d| d.insert_temp(id, (written, texture.clone())));
+    Some(texture)
+}
+
+/// The rows of a page of the game's settings.
 fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
     let id = ui.id().with(("project settings", page));
+    let root = st.project.root.clone();
+    let mut customise = false;
+    let mut show_files = false;
     let file = &mut st.project.file;
     let game = &mut file.game;
     match page {
-        0 => {
+        1 => {
             text_row(ui, k, id, "Version", &mut game.version);
             text_row(ui, k, id, "Save folder", &mut game.save_folder);
             ruled(ui, k, "Start scene", None, |ui, rect| {
                 scene_field(ui, k, rect, id.with("start"), game, &file.scene, scenes);
             });
         }
-        1 => {
+        2 => {
             ruled(ui, k, "Size", None, |ui, rect| {
                 let half = (rect.width() - 4.0) / 2.0;
                 for (i, (value, low)) in game.window.iter_mut().zip([320, 240]).enumerate() {
@@ -75,7 +158,30 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
                 widgets::checkbox(ui, k, rect, id.with("full"), &mut game.fullscreen, "At start");
             });
         }
-        2 => {
+        3 => {
+            ruled(ui, k, "Theme", None, |ui, rect| {
+                theme_field(ui, k, rect, id.with("theme"), &mut game.theme);
+            });
+            ruled(ui, k, "Accent", None, |ui, rect| {
+                let mut color = widgets::hex_color(&game.accent).unwrap_or([1.0; 3]);
+                let before = color;
+                widgets::color_field_from(ui, k, rect, id.with("accent"), &mut color, &ACCENTS);
+                if color != before {
+                    game.accent = widgets::color_hex(color);
+                }
+            });
+            ruled(ui, k, "Screens", None, |ui, rect| {
+                let own = rk_script::gui::customised(&root);
+                let (sign, text) = match own {
+                    true => (icon::FOLDER_OPEN, "Show files"),
+                    false => (icon::PENCIL_SIMPLE, "Customise"),
+                };
+                let clicked = widgets::action_button(ui, k, rect, id.with("screens"), Some(sign), text, true).clicked();
+                customise = clicked && !own;
+                show_files = clicked && own;
+            });
+        }
+        4 => {
             ruled(ui, k, "Text speed", None, |ui, rect| {
                 whole(ui, k, rect, id.with("speed"), &mut game.text_speed, 0, 400);
             });
@@ -94,6 +200,52 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             });
         }
     }
+    if customise {
+        match rk_script::gui::customise(&root) {
+            Ok(()) => {
+                st.story_seen = None;
+                st.refresh_content();
+                st.say("The screens are in the Story folder");
+            }
+            Err(e) => {
+                st.log.error(format!("The screens could not be copied: {e}"));
+                st.say("The screens could not be copied");
+            }
+        }
+    }
+    if show_files {
+        if let Err(e) = crate::content::reveal(&root.join(crate::project::STORY)) {
+            st.log.error(format!("The Story folder could not be shown: {e:#}"));
+        }
+    }
+}
+
+/// Accent colours to start from, the usual one first.
+const ACCENTS: [(&str, [u8; 3]); 7] = [
+    ("Orange", [0xf0, 0x8d, 0x00]),
+    ("Pink", [0xed, 0x5a, 0x9b]),
+    ("Red", [0xd9, 0x4a, 0x4a]),
+    ("Green", [0x3f, 0x9d, 0x5c]),
+    ("Teal", [0x1f, 0x9c, 0xa6]),
+    ("Blue", [0x3f, 0x7f, 0xe0]),
+    ("Purple", [0x8a, 0x5c, 0xd6]),
+];
+
+/// The built-in screens' look, chosen by name.
+fn theme_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, theme: &mut String) {
+    let shown = |name: &str| {
+        let mut letters = name.chars();
+        let first = letters.next().map(|c| c.to_uppercase().to_string());
+        first.unwrap_or_default() + letters.as_str()
+    };
+    let resp = widgets::dropdown_field(ui, k, rect, id, &shown(theme));
+    egui::Popup::menu(&resp).show(|ui| {
+        for name in rk_script::gui::THEMES {
+            if widgets::check_item(ui, k, theme == name, &shown(name), "").clicked() {
+                *theme = (*name).to_owned();
+            }
+        }
+    });
 }
 
 fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String) {

@@ -1,0 +1,4 @@
+# The project the release workflow plays with the packaged player.
+format = 4
+name = "Check"
+scene = "Scenes/Start.rkscene"
