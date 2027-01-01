@@ -91,6 +91,12 @@ fn is_project_file(path: &Path) -> bool {
     path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
+/// Whether a path that a file of the project names stays in the project.
+pub(crate) fn stays_inside(file: &str) -> bool {
+    use std::path::Component::{CurDir, Normal};
+    Path::new(file).components().all(|c| matches!(c, Normal(_) | CurDir))
+}
+
 /// The project files in a folder, by name.
 fn project_files(root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(root)

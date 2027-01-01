@@ -244,7 +244,7 @@ Resting the pointer on the bar, the marks in Properties, the settings of the map
 
 ### Maps load faster and take less memory
 
-The textures of a map stay compressed on the graphics card, as the game stores them, and use the game's own smaller sizes for what is far away. The Courtyard's take 76 MB in place of about 460, and it changes between day, evening and night without the stop of about a second. Trees and grass in the distance look slightly different.
+The textures of a map stay compressed on the graphics card, as the game stores them, and use the game's own smaller sizes for what is far away. The Courtyard's take 76 MB in place of about 460, and it changes between day, evening and night without the stop of about a second. Trees and grass in the distance look slightly different for it, as the running game shows them.
 
 ### More kinds of sound file
 

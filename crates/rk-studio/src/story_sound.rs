@@ -392,6 +392,9 @@ impl Line {
 }
 
 fn read(path: &Path, file: &str) -> Result<Sound, String> {
+    if !crate::project::stays_inside(file) {
+        return Err(format!("The sound '{file}' is not in the project."));
+    }
     if !path.is_file() {
         return Err(format!("The project has no sound file '{file}'."));
     }
@@ -617,7 +620,7 @@ mod tests {
     #[test]
     fn a_sound_waits_for_its_scene_and_a_wrong_file_is_told_once() {
         let mut rig = Rig::new("wrong");
-        let files = ["none.wav", "song.mp3", "high.wav"];
+        let files = ["none.wav", "../low.wav", "song.mp3", "high.wav"];
         rig.apply(&[play("sound", &files, &[], 0.0)], &[]);
         for _ in 0..20 {
             rig.sound.tick(&mut rig.audio, &rig.volumes, false, false);
@@ -633,6 +636,7 @@ mod tests {
             wrong,
             [
                 "The project has no sound file 'none.wav'.",
+                "The sound '../low.wav' is not in the project.",
                 "The sound song.mp3 can not be played: save it as Opus, Ogg Vorbis, MP3, FLAC or WAV.",
             ]
         );
