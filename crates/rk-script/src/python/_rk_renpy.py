@@ -61,6 +61,17 @@ def __getattr__(name):
     raise AttributeError("module 'renpy' has no attribute %r" % name)
 
 
+def _clock():
+    # It imports this module.
+    import _rk_clock
+    return _rk_clock
+
+
+def _place():
+    import _rk_place
+    return _rk_place
+
+
 class _Context(object):
     """A story's state that is not in the store."""
 
@@ -79,6 +90,15 @@ class _Context(object):
         self.actors = {}
         # The project's scene names, as `scene` takes them.
         self.scenes = set()
+        self.hotspots = {}
+        # The clock's declarations, made at init time (_rk_clock.Clock).
+        self.clock = _clock().Clock()
+        # Those of the places and maps (_rk_place.Places).
+        self.places = _place().Places()
+        # The `hud button` lines, in their order.
+        self.hud = []
+        # `clock` calls the label on_clock.
+        self.calls_clock = False
         # What the last stage statement waits for, from wait_after.
         self.stage_wait = None
         # The project's folder, where screens find their pictures; None
@@ -220,6 +240,9 @@ def _interacted(data, keep_rollback=False, hard=True):
     rolling forward."""
     log = _context().log
     log.did_interaction = True
+    # Closing a map goes back to the one before only straight from it.
+    if _context().store.__dict__.get("_place_back") is not None:
+        _context().store._place_back = None
     log.checkpoint(data, keep_rollback=keep_rollback, hard=hard)
 
 
@@ -418,8 +441,10 @@ def _stage_ensure():
     _rk_screen.ensure(context)
 
 
-def _set_scenes(names):
-    _context().scenes = set(names)
+def _set_scenes(names, hotspots):
+    context = _context()
+    context.scenes = set(names)
+    context.hotspots = hotspots
 
 
 def _declare_actor(tag, card, attributes):
@@ -427,6 +452,26 @@ def _declare_actor(tag, card, attributes):
     if tag in context.actors:
         raise Exception("The actor %s is declared twice." % tag)
     context.actors[tag] = _rk_stage.Actor(tag, card, attributes)
+
+
+def _clock_statement(name, fields):
+    _clock().statement(name, fields)
+
+
+def _place_statement(name, fields):
+    return _place().statement(name, fields)
+
+
+def _hud_statement(name, fields):
+    import _rk_hud
+    _rk_hud.statement(name, fields)
+
+
+def _check_declared():
+    import _rk_hud
+    _clock().ready()
+    _place().ready()
+    _rk_hud.ready()
 
 
 def _is_actor(tag):
@@ -445,7 +490,11 @@ def _stage_show(words, as_tag, at, atl=False):
         raise Exception("The actor %s can not be shown as %s." % (words[0], as_tag))
     if atl:
         raise Exception("ATL moves pictures. %s is a character of the 3D scene: `animate` and `timeline` move those." % words[0])
-    on = _rk_stage.show(context.store._stage, actor, tuple(words[1:]), at)
+    stage = context.store._stage
+    if not at and stage.character(actor.tag, create=False) is None:
+        spot = _clock().spot_here(actor.tag)
+        at = () if spot is None else (spot,)
+    on = _rk_stage.show(stage, actor, tuple(words[1:]), at)
     return _json.dumps({ "tag": on.tag, "attributes": list(on.attributes), "at": on.at }, sort_keys=True)
 
 
@@ -526,7 +575,8 @@ def _run_stage(name, fields):
     context = _context()
     stage = context.store._stage
     fields = { k : v for k, v in fields.items() if v is not None and v is not False }
-    _rk_host.stage_command(name, _rk_stage.statement(stage, name, fields))
+    at_once = not _rk_transition.allowed(context)
+    _rk_host.stage_command(name, _rk_stage.statement(stage, name, fields, at_once))
     context.stage_wait = _rk_stage.wait_after(stage, name, fields)
     _stage_wait()
 
@@ -558,7 +608,9 @@ def _set_say_attributes(attributes, temporary):
 def _stage_snapshot():
     context = _context()
     pictures = _rk_pictures.look(context, context.elapsed, first=True)
-    return _rk_stage.snapshot(context.store, _rk_sound.snapshot(context), pictures)
+    sound = _rk_sound.snapshot(context)
+    daytimes = _clock().daytimes(context.store._stage.daytime)
+    return _rk_stage.snapshot(context.store, sound=sound, pictures=pictures, **daytimes)
 
 
 # Sound: `renpy.music`, `renpy.sound` and `renpy.play`.
@@ -843,14 +895,23 @@ def _set_scripts(scripts):
     _context().scripts = scripts
 
 
-def _setup(root, theme, accent, tall, text_speed, volumes, name, version, fullscreen):
+def _setup(root, look, highlights, sizes, clock, developer, tall, text_speed, volumes, name, version, fullscreen):
     """What the host tells the story before its scripts run."""
 
     context = _context()
     context.root = root
     gui = context.store.gui
+    theme, accent, marks, places, highlight, behind = look
     gui.project_theme = theme or "round dark"
     gui.project_accent_color = accent or "#f08d00"
+    gui.project_mark_look = marks or "round sticker"
+    gui.project_place_look = places or "banner"
+    gui.project_highlight, gui.project_character_highlight = highlights
+    gui.project_highlight_look = highlight or "sticker"
+    gui.project_highlight_behind = behind or "hidden"
+    gui.project_place_zoom, gui.project_hud_zoom = (size / 100 for size in sizes)
+    gui.project_hud_clock = clock
+    context.store.config.developer = developer
     context.store.config.name = context.store.config.window_title = name
     context.store.config.version = version
     preferences = context.store.preferences
@@ -1021,6 +1082,7 @@ def dynamic(*names, **values):
 
 def _push_dynamic():
     _context().dynamic_stack.append({})
+    _clock().called()
 
 
 def _pop_dynamic():
@@ -1115,10 +1177,9 @@ extend = _Extend()
 class _Choice(_rk_revertable.RevertableObject):
     """An item of the `choice` screen."""
 
-    def __init__(self, caption, value, chosen, args, kwargs):
+    def __init__(self, caption, args, kwargs):
         self.caption = caption
-        self.action = _rk_ui.Return(value) if value is not None else None
-        self.chosen = chosen
+        self.chosen = False
         self.args = args
         self.kwargs = kwargs
 
@@ -1133,20 +1194,28 @@ def _choose(items, screen, args, kwargs, nvl=False):
         screen, shown, widgets = _rk_window.menu_screen()
         kwargs = dict(shown, **kwargs)
         _context().boxed = True
-    choices = []
-    for index, (caption, a, k) in enumerate(items):
+    choices = [_Choice(caption, a, k) for caption, a, k in items]
+    return _ask(screen, choices, [c for c, _, _ in items], args, kwargs, nvl, widgets)
+
+
+def _ask(screen, items, captions, args=(), kwargs={}, nvl=False, widgets=None):
+    """Shows `items` in a screen and returns the index of the one chosen.
+    `kwargs` may have other `items` for the screen, with more than can be
+    chosen."""
+
+    for index, item in enumerate(items):
         # Return(None) would give True, so the action gives a tuple.
-        choices.append(_Choice(caption, (index,), False, a, k))
-    show_screen(screen, *args, _transient=True, _box=nvl, _widget_properties=widgets, items=choices, **kwargs)
+        item.action = _rk_ui.Return((index,))
+    show_screen(screen, *args, _transient=True, _box=nvl, _widget_properties=widgets, **{ "items": items, **kwargs })
     _rk_window.show(_context())
     try:
-        index = _rk_host.menu([c for c, _, _ in items], roll_forward_info())
+        index = _rk_host.menu(captions, roll_forward_info())
     finally:
         _finish_interaction()
     if index is None:
         result = _context().result
         if not (isinstance(result, tuple) and len(result) == 1):
-            raise Exception("The %s screen returned %r, which is not a choice of the menu." % (screen, result))
+            raise Exception("The %s screen returned %r, which is not one of its items." % (screen, result))
         index = result[0]
     _interacted(index)
     return index

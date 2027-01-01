@@ -231,6 +231,9 @@ pub struct Settings {
     pub check_updates: bool,
     /// Show the project's news on the home page.
     pub show_news: bool,
+    /// Buttons and values are explained while the pointer rests on them.
+    #[serde(default = "yes")]
+    pub hover_help: bool,
     /// The newest post when the news were last looked at.
     pub news_seen: String,
     /// The launcher's side column shows icons only.
@@ -298,6 +301,7 @@ impl Default for Settings {
             recent_projects: Vec::new(),
             check_updates: true,
             show_news: true,
+            hover_help: true,
             news_seen: String::new(),
             side_folded: false,
             mascot: Mascot::default(),
@@ -455,6 +459,7 @@ mod tests {
             loading_picture: false,
             check_updates: false,
             show_news: false,
+            hover_help: false,
             mascot: Mascot::Renka,
             show_inputs: true,
             flag_spaces: true,

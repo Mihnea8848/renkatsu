@@ -32,6 +32,13 @@ label start:
     return
 ```
 
+The Visual novel template has a longer one to look into and change: three
+places, a clock, a map, and a character who is somewhere else at each time of
+the day. Choose it for a new project, or add it to one without a story with
+File, Add template. It uses the bedroom, the courtyard and the library of the
+game. Without Koikatsu or Starter Content its scenes start empty, and the story
+plays all the same.
+
 A story starts at `label start`. A line in quotes is told by nobody, and
 a name before it says who speaks. `menu` gives the player a choice. The
 blocks under a line are indented by four spaces.
@@ -45,6 +52,7 @@ run code on your computer.
   and labels
 - [Characters and scenes](coding/scenes.md): show characters, change their
   looks and poses, move the camera, and use lights, doors and the Timeline
+- [A map with places](places.md): let the player choose where to go
 - [The game's interface](coding/interface.md): the look of the text box and
   the menus, and screens of your own
 - [Python in a project](coding/python.md): code in files of its own
@@ -56,7 +64,7 @@ run code on your computer.
 ## The Story panel
 
 The panel sits beside the viewport or takes its place; a button in its
-toolbar switches. Edit, Preferences, Script Editor changes the colours and
+toolbar switches. Edit, Editor Preferences, Script Editor changes the colours and
 the text size.
 
 - **Suggestions** show while you type, with an explanation. Ctrl+Space

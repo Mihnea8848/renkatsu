@@ -3,11 +3,12 @@
 
 //! The Project Settings window under Edit: how the open project plays as
 //! a game, kept in its project file and saved as soon as it changes. The
-//! user's own settings are in Preferences.
+//! user's own settings are in Editor Preferences.
 
 use crate::dialogs::Pick;
+use crate::hint::{self, on_off, Hint, Link};
 use crate::project::{GameSettings, Picture, Project};
-use crate::properties::row;
+use crate::properties::{found, row, searching, sub};
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, hair_v, Marker};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2};
@@ -15,18 +16,24 @@ use egui_phosphor::regular as icon;
 use std::path::Path;
 
 /// The window's pages: name and icon.
-const PAGES: [(&str, &str); 6] = [
+const PAGES: [(&str, &str); 7] = [
     ("Project", icon::CUBE),
     ("Game", icon::GAME_CONTROLLER),
     ("Window", icon::MONITOR),
     ("User Interface", icon::APP_WINDOW),
     ("Text and Sound", icon::SPEAKER_HIGH),
+    ("Times of Day", crate::daytime_menu::SIGN),
     ("Import", icon::DOWNLOAD_SIMPLE),
 ];
+/// Where the times of day are among them.
+pub const TIMES_OF_DAY: usize = 5;
 
-/// The page list's width, and the body's height, the same on every page.
-const LIST: f32 = 176.0;
-const HEIGHT: f32 = 440.0;
+/// The body's size, the page list's part of its width, and what a settings
+/// window leaves free above and below itself where that is too tall.
+const WIDTH: f32 = 860.0;
+const HEIGHT: f32 = 660.0;
+const LIST: f32 = 200.0;
+const FREE: f32 = 170.0;
 /// The window's margins, as `widgets::modal_window` sets them.
 const MARGIN: Vec2 = Vec2::new(18.0, 14.0);
 
@@ -35,15 +42,24 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
         st.project_settings_open = false;
         return;
     }
-    let mut open = true;
     let before = st.project.file.clone();
     let scenes = st.project.scenes();
     let mut chosen = st.project_settings_page;
-    widgets::modal_window(ctx, k, "Project Settings", 640.0, &mut open, |ui| {
-        paged(ui, k, &PAGES, &mut chosen, |ui, i| match i {
+    let open = settings_window(ctx, k, "Project Settings", &PAGES, &mut chosen, |ui, i| {
+        let own = rk_script::gui::customised(&st.project.root);
+        hint::rows(
+            ui,
+            Some(match i {
+                0 => about_project,
+                _ if own => about_own,
+                _ => about,
+            }),
+        );
+        match i {
             0 => project_page(ui, k, st),
             _ => page(ui, k, st, i, &scenes),
-        });
+        }
+        hint::rows(ui, None);
     });
     st.project_settings_page = chosen;
     st.project_settings_open = open;
@@ -52,6 +68,169 @@ pub fn show(ctx: &egui::Context, k: &Look, st: &mut State) {
             st.log.error(format!("Could not save the project settings: {e:#}"));
         }
     }
+}
+
+/// The project's own page. Its "Name" is not that of a time of day.
+fn about_project(name: &str) -> Option<Hint> {
+    Some(match name {
+        "Name" => Hint::new(
+            icon::TEXT_T,
+            name,
+            "The name of the project, as the home page and the title of the window show it.",
+        ),
+        "Icon" => Hint::new(icon::IMAGE_SQUARE, name, "The small picture of the project."),
+        "Cover" => Hint::new(
+            icon::IMAGE,
+            name,
+            "The large picture of the project, for its card on the home page and for the loading screen.",
+        ),
+        _ => return None,
+    })
+}
+
+/// As `about`, for a project with screens of its own.
+fn about_own(name: &str) -> Option<Hint> {
+    if name != "Screens" {
+        return about(name);
+    }
+    let hint = Hint::new(
+        icon::BROWSERS,
+        name,
+        "The game uses the project's own copies of the built-in screens.",
+    );
+    let files = rk_script::gui::COPIES.iter().zip(["Files", ""]);
+    Some(files.fold(hint, |hint, (file, name)| {
+        hint.link(
+            name,
+            file.trim_start_matches("Story/"),
+            Link::Script((*file).to_owned(), 1),
+        )
+    }))
+}
+
+fn about(name: &str) -> Option<Hint> {
+    let hint = |sign, text| Hint::new(sign, name, text);
+    let d = GameSettings::default();
+    let volume = |i: usize| format!("{}%", d.volumes[i]);
+    Some(match name {
+        "Version" => hint(icon::TAG, "The version of the game, as its players see it.").fact("Default", d.version),
+        "Save folder" => hint(
+            icon::FLOPPY_DISK,
+            "The name of the folder that holds the saves on a player's computer. Once the game is out, another name leaves the saves made so far behind.",
+        )
+        .fact("Default", "The project's name"),
+        "Start scene" => hint(
+            icon::FLAG,
+            "The scene that is open when a new game starts.",
+        ),
+        "Size" => hint(icon::FRAME_CORNERS, "The width and height of the game's window, in pixels.")
+            .fact("Default", format!("{} × {}", d.window[0], d.window[1]))
+            .fact(
+                "Range",
+                format!("{} × {} to {LARGEST} × {LARGEST}", SMALLEST[0], SMALLEST[1]),
+            ),
+        "Full screen" => hint(
+            icon::ARROWS_OUT,
+            "Starts the game in full screen. Players can switch to a window in the game's settings.",
+        )
+        .fact("Default", on_off(d.fullscreen)),
+        "Theme" => hint(
+            icon::PALETTE,
+            "The look of the built-in screens, such as the text box, the choices, the menus and the settings.",
+        )
+        .fact("Default", capital(&d.theme)),
+        "Accent" => hint(
+            icon::PAINT_BUCKET,
+            "The colour that stands out in the built-in screens: buttons under the pointer, sliders and marks.",
+        )
+        .fact("Default", ACCENTS[0].0),
+        "Marks" => hint(
+            icon::HAND_POINTING,
+            "The look of what marks a place or a character the player can pick.",
+        )
+        .fact("Default", capital(&d.marks)),
+        "Highlight" => hint(
+            icon::SELECTION,
+            "How what the player can pick stands out: with a line around it, or with light over it.",
+        )
+        .fact("Default", capital(&d.highlight_look)),
+        "Behind things" => hint(
+            icon::STACK,
+            "What shows of a highlight where something else stands in front: nothing, a faint part, or all of it.",
+        )
+        .fact("Default", capital(&d.highlight_behind)),
+        "Highlight objects" => hint(
+            icon::CUBE,
+            "When things the player can pick are highlighted: always, only under the pointer, or never. A hotspot can have its own choice in Properties.",
+        )
+        .fact("Default", capital(&d.highlights[0]))
+        .fact("Script", "highlight always"),
+        "Highlight characters" => hint(
+            icon::USER,
+            "When characters the player can pick are highlighted: always, only under the pointer, or never.",
+        )
+        .fact("Default", capital(&d.highlights[1]))
+        .fact("Script", "highlight never"),
+        "Places" => hint(
+            icon::MAP_PIN,
+            "The look of the places on the game's map.",
+        )
+        .fact("Default", capital(&d.places)),
+        "Place size" => hint(
+            icon::ARROWS_OUT_SIMPLE,
+            "The size of all places on the game's map, with their icons and names. A place can have a zoom of its own in the script.",
+        )
+        .fact("Default", format!("{}%", d.place_size))
+        .fact("Range", "50% to 200%"),
+        "Clock" => hint(
+            icon::CLOCK,
+            "Shows the time of day, the weekday and the day at the top of the screen while the player can pick something, in a game that has a clock.",
+        )
+        .fact("Default", "On")
+        .fact("Script", "clock slots"),
+        "Button size" => hint(
+            icon::ARROWS_OUT_SIMPLE,
+            "The size of the clock and of the buttons beside it, with their icons and names.",
+        )
+        .fact("Default", format!("{}%", d.hud_size))
+        .fact("Range", "50% to 200%")
+        .fact("Script", "hud button"),
+        "Screens" => hint(
+            icon::BROWSERS,
+            "Copies the built-in screens into the Story folder, where they can be changed. The game uses the copies from then on.",
+        )
+        .fact("Files", "gui.rks, screens.rks"),
+        "Text speed" => hint(
+            icon::TEXT_AA,
+            "How many characters of a line appear in a second. At 0 the line is there at once. Players can change it in the game's settings.",
+        )
+        .fact("Default", d.text_speed.to_string())
+        .fact("Range", "0 to 400"),
+        "Music" => hint(
+            icon::MUSIC_NOTES,
+            "The volume of music until the player changes it in the game's settings.",
+        )
+        .fact("Default", volume(0))
+        .fact("Range", "0% to 100%"),
+        "Sounds" => hint(
+            icon::SPEAKER_HIGH,
+            "The volume of sounds until the player changes it in the game's settings.",
+        )
+        .fact("Default", volume(1))
+        .fact("Range", "0% to 100%"),
+        "Voices" => hint(
+            icon::MICROPHONE,
+            "The volume of voices until the player changes it in the game's settings.",
+        )
+        .fact("Default", volume(2))
+        .fact("Range", "0% to 100%"),
+        "Zipmods" => hint(
+            icon::PACKAGE,
+            "Before an import copies mods into the project, lists them with their size and waits for an answer.",
+        )
+        .fact("Default", "On"),
+        _ => return crate::daytime_page::about(name),
+    })
 }
 
 /// The project itself: its name and the pictures the home page shows.
@@ -129,6 +308,9 @@ pub(crate) fn texture(ctx: &egui::Context, file: &Path) -> Option<egui::TextureH
 
 /// The rows of a page of the game's settings.
 fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
+    if page == TIMES_OF_DAY {
+        return crate::daytime_page::show(ui, k, st);
+    }
     let id = ui.id().with(("project settings", page));
     let root = st.project.root.clone();
     let mut customise = false;
@@ -146,12 +328,12 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
         2 => {
             ruled(ui, k, "Size", None, |ui, rect| {
                 let half = (rect.width() - 4.0) / 2.0;
-                for (i, (value, low)) in game.window.iter_mut().zip([320, 240]).enumerate() {
+                for (i, (value, low)) in game.window.iter_mut().zip(SMALLEST).enumerate() {
                     let cell = Rect::from_min_size(
                         rect.min + Vec2::new(i as f32 * (half + 4.0), 0.0),
                         Vec2::new(half, rect.height()),
                     );
-                    whole(ui, k, cell, id.with(("size", i)), value, low, 7680);
+                    whole(ui, k, cell, id.with(("size", i)), value, low, LARGEST);
                 }
             });
             ruled(ui, k, "Full screen", None, |ui, rect| {
@@ -159,8 +341,9 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
             });
         }
         3 => {
+            sub(ui, k, "General");
             ruled(ui, k, "Theme", None, |ui, rect| {
-                theme_field(ui, k, rect, id.with("theme"), &mut game.theme);
+                named_field(ui, k, rect, id.with("theme"), &mut game.theme, rk_script::gui::THEMES);
             });
             ruled(ui, k, "Accent", None, |ui, rect| {
                 let mut color = widgets::hex_color(&game.accent).unwrap_or([1.0; 3]);
@@ -180,6 +363,36 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
                 customise = clicked && !own;
                 show_files = clicked && own;
             });
+            sub(ui, k, "Interaction");
+            ruled(ui, k, "Marks", None, |ui, rect| {
+                named_field(ui, k, rect, id.with("marks"), &mut game.marks, rk_script::gui::MARKS);
+            });
+            ruled(ui, k, "Highlight", None, |ui, rect| {
+                let looks = rk_script::gui::HIGHLIGHT_LOOKS;
+                named_field(ui, k, rect, id.with("highlight"), &mut game.highlight_look, looks);
+            });
+            ruled(ui, k, "Behind things", None, |ui, rect| {
+                let behind = rk_script::gui::BEHIND;
+                named_field(ui, k, rect, id.with("behind"), &mut game.highlight_behind, behind);
+            });
+            for (name, chosen) in ["Highlight objects", "Highlight characters"]
+                .iter()
+                .zip(&mut game.highlights)
+            {
+                ruled(ui, k, name, None, |ui, rect| {
+                    named_field(ui, k, rect, id.with(name), chosen, rk_script::pick::HIGHLIGHTS);
+                });
+            }
+            sub(ui, k, "Map");
+            ruled(ui, k, "Places", None, |ui, rect| {
+                named_field(ui, k, rect, id.with("places"), &mut game.places, rk_script::gui::PLACES);
+            });
+            percent(ui, k, id, "Place size", &mut game.place_size);
+            sub(ui, k, "Clock and buttons");
+            ruled(ui, k, "Clock", None, |ui, rect| {
+                widgets::checkbox(ui, k, rect, id.with("clock"), &mut game.hud_clock, "Show");
+            });
+            percent(ui, k, id, "Button size", &mut game.hud_size);
         }
         4 => {
             ruled(ui, k, "Text speed", None, |ui, rect| {
@@ -220,6 +433,19 @@ fn page(ui: &mut Ui, k: &Look, st: &mut State, page: usize, scenes: &[String]) {
     }
 }
 
+/// A size from half to twice the usual one.
+fn percent(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut u32) {
+    ruled(ui, k, name, None, |ui, rect| {
+        let mut shown = *value as f32;
+        widgets::slider(ui, k, rect, id.with(name), &mut shown, (50.0, 200.0), 1.0, 0);
+        *value = shown.round().clamp(50.0, 200.0) as u32;
+    });
+}
+
+/// The window's sizes, in pixels.
+const SMALLEST: [u32; 2] = [320, 240];
+const LARGEST: u32 = 7680;
+
 /// Accent colours to start from, the usual one first.
 const ACCENTS: [(&str, [u8; 3]); 7] = [
     ("Orange", [0xf0, 0x8d, 0x00]),
@@ -231,24 +457,25 @@ const ACCENTS: [(&str, [u8; 3]); 7] = [
     ("Purple", [0x8a, 0x5c, 0xd6]),
 ];
 
-/// The built-in screens' look, chosen by name.
-fn theme_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, theme: &mut String) {
-    let shown = |name: &str| {
-        let mut letters = name.chars();
-        let first = letters.next().map(|c| c.to_uppercase().to_string());
-        first.unwrap_or_default() + letters.as_str()
-    };
-    let resp = widgets::dropdown_field(ui, k, rect, id, &shown(theme));
+fn capital(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+/// One of `names`, shown with a capital.
+fn named_field(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, chosen: &mut String, names: &[&str]) {
+    let resp = widgets::dropdown_field(ui, k, rect, id, &capital(chosen));
     egui::Popup::menu(&resp).show(|ui| {
-        for name in rk_script::gui::THEMES {
-            if widgets::check_item(ui, k, theme == name, &shown(name), "").clicked() {
-                *theme = (*name).to_owned();
+        for name in names {
+            if widgets::check_item(ui, k, chosen == name, &capital(name), "").clicked() {
+                *chosen = (*name).to_owned();
             }
         }
     });
 }
 
-fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String) {
+pub(crate) fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String) {
     ruled(ui, k, name, None, |ui, rect| {
         if let Some(typed) = widgets::text_field(ui, k, rect, id.with(name), value, "") {
             let typed = typed.trim();
@@ -262,6 +489,9 @@ fn text_row(ui: &mut Ui, k: &Look, id: egui::Id, name: &str, value: &mut String)
 /// A row of a settings page, with room above and below it and a line
 /// under it.
 pub(crate) fn ruled(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
+    if !found(ui, name) {
+        return;
+    }
     ui.add_space(4.0);
     row(ui, k, name, off, add);
     ui.add_space(4.0);
@@ -306,18 +536,42 @@ fn scene_field(
     });
 }
 
-/// A settings window's body: its pages listed at the left on the darker
-/// well, with their icons, and the chosen page's title and rows, drawn by
-/// `body`, at the right. The body keeps one height on every page.
-pub(crate) fn paged(
+/// A settings window over the editor, of one size for every page: its
+/// pages listed at the left on the darker well, and at the right a search
+/// over the chosen page, whose rows `body` draws. A search shows the rows
+/// it finds on every page. Returns whether the window stays open.
+pub(crate) fn settings_window(
+    ctx: &egui::Context,
+    k: &Look,
+    title: &str,
+    pages: &[(&str, &str)],
+    chosen: &mut usize,
+    body: impl FnMut(&mut Ui, usize),
+) -> bool {
+    let id = egui::Id::new((title, "search"));
+    let mut search = ctx.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    let mut open = true;
+    widgets::modal_window(ctx, k, title, WIDTH, &mut open, |ui| {
+        paged(ui, k, pages, chosen, &mut search, body);
+    });
+    if !open {
+        search.clear();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, search));
+    open
+}
+
+fn paged(
     ui: &mut Ui,
     k: &Look,
     pages: &[(&str, &str)],
     chosen: &mut usize,
-    body: impl FnOnce(&mut Ui, usize),
+    search: &mut String,
+    mut body: impl FnMut(&mut Ui, usize),
 ) {
     let t = &k.t;
-    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HEIGHT), Sense::hover());
+    let height = HEIGHT.min(ui.ctx().content_rect().height() - FREE).max(240.0);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     // The list reaches the window's edges, below its title.
     let list = Rect::from_min_max(
         area.min - MARGIN,
@@ -333,7 +587,7 @@ pub(crate) fn paged(
             Vec2::new(list.width() - 16.0, tall),
         );
         let resp = ui.interact(item, ui.id().with(("page", i)), Sense::click());
-        let on = *chosen == i;
+        let on = *chosen == i && search.is_empty();
         let p = ui.painter();
         if on {
             p.rect_filled(item, k.radius(), t.select);
@@ -346,6 +600,7 @@ pub(crate) fn paged(
         widgets::label(p, k, Pos2::new(item.left() + 32.0, item.center().y), title, color);
         if resp.clicked() {
             *chosen = i;
+            search.clear();
         }
     }
     let shown = (*chosen).min(pages.len() - 1);
@@ -353,25 +608,135 @@ pub(crate) fn paged(
     let mut page_ui = ui.new_child(UiBuilder::new().max_rect(right));
     let ui = &mut page_ui;
     ui.spacing_mut().item_spacing.y = 0.0;
-    // The page's title, its icon before it, over the first line.
-    let (head, _) = ui.allocate_exact_size(Vec2::new(right.width(), k.d.row + 10.0), Sense::hover());
-    let (title, sign) = pages[shown];
+    widgets::search(ui, k, search, "Search", right.width());
+    ui.add_space(8.0);
+    let query = search.trim();
+    egui::ScrollArea::vertical()
+        .id_salt((shown, query.is_empty()))
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            if query.is_empty() {
+                page_head(ui, k, pages[shown]);
+                searching(ui, "", "", |ui| body(ui, shown));
+                return;
+            }
+            let mut any = false;
+            for (i, page) in pages.iter().enumerate() {
+                // Whether a page has rows is known once they are drawn, so
+                // its title goes by the frame before.
+                let id = ui.id().with(("page found", i));
+                let had = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+                if had {
+                    page_head(ui, k, *page);
+                }
+                let has = searching(ui, query, page.0, |ui| body(ui, i)) > 0;
+                if had {
+                    ui.add_space(12.0);
+                }
+                if has != had {
+                    ui.data_mut(|d| d.insert_temp(id, has));
+                    ui.ctx().request_repaint();
+                }
+                any |= has;
+            }
+            if !any {
+                let at = ui.cursor().min + Vec2::new(8.0, k.d.row / 2.0);
+                widgets::label(ui.painter(), k, at, "No matches", t.text_dim);
+            }
+        });
+}
+
+/// Where a field can stand beside the title of a page, which was drawn just
+/// before.
+pub(crate) fn beside_title(ui: &Ui, k: &Look) -> Rect {
+    let line = Pos2::new(ui.max_rect().right(), ui.cursor().top() - 6.0 - (k.d.row + 10.0) / 2.0);
+    Rect::from_min_max(
+        Pos2::new(line.x - 200.0, line.y - k.field() / 2.0),
+        Pos2::new(line.x - 6.0, line.y + k.field() / 2.0),
+    )
+}
+
+/// A page's title, its icon before it, over a line.
+fn page_head(ui: &mut Ui, k: &Look, (title, sign): (&str, &str)) {
+    let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), k.d.row + 10.0), Sense::hover());
+    let p = ui.painter();
     glyph(
-        ui.painter(),
+        p,
         k,
         Pos2::new(head.left() + 8.0, head.center().y),
         sign,
         16.0,
-        t.text_bright,
+        k.t.text_bright,
     );
-    ui.painter().text(
+    p.text(
         Pos2::new(head.left() + 24.0, head.center().y),
         egui::Align2::LEFT_CENTER,
         title,
         k.bold(k.d.text + 2.0),
-        t.text_bright,
+        k.t.text_bright,
     );
     ui.add_space(6.0);
-    hair_h(ui.painter(), right.left(), right.right(), ui.cursor().top(), t.line);
-    body(ui, shown);
+    hair_h(ui.painter(), head.left(), head.right(), ui.cursor().top(), k.t.line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look() -> Look {
+        Look {
+            t: crate::theme::THEME,
+            d: crate::design::Design::D.spec(),
+        }
+    }
+
+    /// The names of the rows a settings window shows for `search`.
+    fn rows(search: &str) -> Vec<&'static str> {
+        const ROWS: [&[&str]; 2] = [&["Version", "Save folder"], &["Size", "Full screen"]];
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(("Test", "search")), search.to_owned()));
+        let mut shown = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let pages = [("Game", icon::X), ("Window", icon::X)];
+            let ctx = ui.ctx().clone();
+            shown.clear();
+            settings_window(&ctx, &look(), "Test", &pages, &mut 0, |ui, i| {
+                for name in ROWS[i] {
+                    ruled(ui, &look(), name, None, |_, _| shown.push(*name));
+                }
+            });
+        });
+        out.textures_delta.clear();
+        shown
+    }
+
+    #[test]
+    fn a_search_finds_settings_on_every_page() {
+        assert_eq!(rows(""), ["Version", "Save folder"]);
+        assert_eq!(rows("s"), ["Version", "Save folder", "Size", "Full screen"]);
+        assert_eq!(rows("FULL "), ["Full screen"]);
+        assert_eq!(rows("window"), ["Size", "Full screen"], "a page's title finds its rows");
+        assert!(rows("nothing").is_empty());
+    }
+
+    #[test]
+    fn every_project_setting_is_explained() {
+        let mut st = State::new(Project::none(), crate::scene::Scene::new());
+        let rows = hint::tests::asked(|ui, k| project_page(ui, k, &mut st));
+        assert_eq!(rows, ["Name", "Icon", "Cover"]);
+        assert!(rows.iter().all(|row| about_project(row).is_some()));
+        assert_eq!(PAGES[TIMES_OF_DAY].0, "Times of Day");
+        let others = |i: &usize| ![0, TIMES_OF_DAY].contains(i);
+        for (i, (title, _)) in PAGES.iter().enumerate().filter(|(i, _)| others(i)) {
+            let rows = hint::tests::asked(|ui, k| page(ui, k, &mut st, i, &[]));
+            assert!(!rows.is_empty(), "{title}");
+            for row in rows {
+                assert!(about(&row).is_some(), "{title}: {row}");
+            }
+        }
+        for row in ["Name", "Colour", "Starts at", "Values", "Add"] {
+            assert!(about(row).is_some(), "{row}");
+        }
+    }
 }

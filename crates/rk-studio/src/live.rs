@@ -22,10 +22,12 @@
 //! frame.
 
 use crate::camera::{Focus, Orbit, ViewCamera};
-use crate::gizmo_pass::{GizmoPass, Mesh};
+use crate::gizmo_pass::{GizmoPass, Mesh as GizmoMesh};
+use crate::glide::{Glide, Lit};
 use crate::grid_pass::{Grid, GridPass};
 use crate::jobs::{Handle, Jobs, Show};
 use crate::mods::Games;
+use crate::parts::{Found, Mesh, Space};
 use crate::project::Project;
 use crate::scene::{Content, MapTime, ObjectId, Poses, Scene};
 use crate::state::{Log, Playback};
@@ -2877,6 +2879,16 @@ pub struct Built {
     pub pull_bones: bool,
 }
 
+/// How long an answer of `Live::meets` is good for.
+const MET_FOR: std::time::Duration = std::time::Duration::from_millis(100);
+
+struct Met {
+    id: ObjectId,
+    ray: (Vec3, Vec3),
+    far: Option<f32>,
+    at: std::time::Instant,
+}
+
 pub struct Live {
     /// Cut-out edges are smoothed, from the settings.
     pub smooth_edges: bool,
@@ -2921,6 +2933,8 @@ pub struct Live {
     /// Wait for every build where it is asked for, as scripted pictures
     /// and the previews do, and upload as the draw needs it.
     pub patient: bool,
+    /// Something was still to come at the last `follow`.
+    loading: bool,
     /// How the builds show while they run.
     pub show_builds: Show,
     /// Textures of new characters that still wait for the GPU.
@@ -2935,7 +2949,12 @@ pub struct Live {
     /// it is instead of going with what it is focused on.
     pub hold_camera: bool,
     /// The characters outlined as selected, set by the viewport each frame.
-    pub outline: Option<Outline>,
+    pub outlines: Vec<Outline>,
+    /// What the outlined hotspots are on.
+    on_flags: Vec<Found>,
+    met: std::cell::RefCell<Vec<Met>>,
+    /// The light goes to that of the scene bit by bit.
+    glide: Option<Glide>,
     /// The layer the transform gizmo is drawn into.
     gizmo: GizmoPass,
     /// The layer the grid on the ground is drawn into.
@@ -2978,13 +2997,23 @@ pub struct Live {
     map: MapState,
 }
 
-/// How the viewport outlines the selected characters.
+/// How the viewport outlines what is selected, and a game what can be
+/// clicked.
 pub struct Outline {
     pub objects: Vec<ObjectId>,
-    /// Linear RGBA.
+    /// Straight RGBA, linear in an editor and as shown in a game.
     pub color: [f32; 4],
+    /// That of a second line around the first.
+    pub edge: [f32; 4],
+    /// The same, laid over them.
+    pub fill: [f32; 4],
     /// In pixels of the picture.
     pub width: f32,
+    pub edge_width: f32,
+    /// How much shows where something else stands in front, from 0 to 1.
+    pub behind: f32,
+    /// The outline of a game, which is around furniture too.
+    pub in_game: bool,
 }
 
 /// Edits by bone name and the FK parts they need, from `Live::baked_edits`.
@@ -3012,6 +3041,57 @@ impl Live {
     /// the scene: it builds, or goes to the graphics card.
     pub fn arriving(&self) -> bool {
         self.building() || self.actors.iter().any(|a| !a.warm)
+    }
+
+    /// Whether the map is still being built, or its light is.
+    pub fn map_arrives(&self) -> bool {
+        self.map.pending.is_some()
+    }
+
+    /// How `scene` is drawn now, part of the way through a glide too.
+    pub fn lit(&self, scene: &Scene) -> Lit {
+        let to = self.lit_at_last(scene);
+        let Some(glide) = &self.glide else { return to };
+        let (scene, effects) = glide.at(scene, &to);
+        Lit::of(&scene, effects, self.renderer.map_sun())
+    }
+
+    fn lit_at_last(&self, scene: &Scene) -> Lit {
+        let effects = scene_effects(scene, self.filters.as_ref(), self.map_look(scene));
+        Lit::of(scene, effects, self.renderer.map_sun())
+    }
+
+    /// Lights the scene as it was lit in `from`, and from there as it is,
+    /// over `seconds`. Gives false where the light can only be faded over,
+    /// and leaves it at once then.
+    pub fn glide(&mut self, scene: &Scene, from: Lit, seconds: f32) -> bool {
+        self.glide = None;
+        let rebuilt = self.map.set.as_ref().is_some_and(|(id, recipe)| {
+            let time = match scene.get(*id).map(|o| &o.content) {
+                Some(Content::Map { time, .. }) => *time,
+                _ => return false,
+            };
+            time != recipe.time && scene.shown(*id)
+        });
+        let glides = !rebuilt && from.glides_to(&self.lit_at_last(scene));
+        if glides {
+            self.glide = Some(Glide::new(from, seconds));
+        }
+        glides
+    }
+
+    /// The light is that of the scene from here on.
+    pub fn end_glide(&mut self) {
+        self.glide = None;
+    }
+
+    pub fn pass(&mut self, seconds: f32) {
+        if let Some(glide) = self.glide.as_mut() {
+            glide.pass(seconds);
+            if glide.over() {
+                self.glide = None;
+            }
+        }
     }
 
     /// Another renderer on the same device with a scene of its own, for a
@@ -3047,6 +3127,7 @@ impl Live {
             failed: Vec::new(),
             pending: Vec::new(),
             patient: false,
+            loading: false,
             show_builds: Show::Notice,
             uploads_left: 0,
             look: Default::default(),
@@ -3055,7 +3136,10 @@ impl Live {
             cam: ViewCamera::new(Orbit::from_camera(&empty), None),
             first_orbit: Orbit::from_camera(&empty),
             hold_camera: false,
-            outline: None,
+            outlines: Vec::new(),
+            on_flags: Vec::new(),
+            met: Default::default(),
+            glide: None,
             gizmo: GizmoPass::new(&render_state.device),
             grid: GridPass::new(&render_state.device),
             ghost_layer: None,
@@ -3092,6 +3176,7 @@ impl Live {
         }
         self.framed = false;
         self.view_checked = false;
+        self.glide = None;
         self.filters = None;
         if let Some(reading) = self.reading_luts.take() {
             reading.progress.cancel();
@@ -3849,6 +3934,10 @@ impl Live {
     ) {
         self.clock = clock.time;
         self.blinks = clock.eyes;
+        let loading = self.arriving();
+        if std::mem::replace(&mut self.loading, loading) && !loading {
+            crate::memory::give_back();
+        }
         let wanted: Vec<(ObjectId, Recipe)> = scene
             .objects()
             .iter()
@@ -5056,6 +5145,52 @@ impl Live {
         out
     }
 
+    /// The furniture that the hotspots of each outline are on. An editor's
+    /// outline has none.
+    fn under_flags(&mut self, scene: &Scene) -> Vec<Vec<Arc<Vec<[f32; 3]>>>> {
+        self.on_flags.retain(|f| scene.get(f.flag).is_some());
+        let mut all = vec![Vec::new(); self.outlines.len()];
+        if !self.map.shown || !self.outlines.iter().any(|o| o.in_game) {
+            return all;
+        }
+        let Some(obstacles) = self.obstacles() else {
+            return all;
+        };
+        for (o, shapes) in self.outlines.iter().zip(&mut all).filter(|(o, _)| o.in_game) {
+            for id in &o.objects {
+                let Some(Content::Flag { shape, size, .. }) = scene.get(*id).map(|o| &o.content) else {
+                    continue;
+                };
+                let space = Space {
+                    shape: *shape,
+                    size: Vec3::from(*size),
+                    world: scene.world(*id),
+                };
+                let meshes: Vec<Mesh> = obstacles
+                    .pieces
+                    .iter()
+                    .map(|p| Mesh {
+                        positions: &p.positions,
+                        indices: &p.indices,
+                        bounds: p.bounds,
+                        world: p.world,
+                    })
+                    .filter(|m| space.near(m))
+                    .collect();
+                let known = self.on_flags.iter().position(|f| f.flag == *id);
+                if let Some(at) = known.filter(|at| !self.on_flags[*at].still(&space, &meshes)) {
+                    self.on_flags.swap_remove(at);
+                }
+                let at = self.on_flags.iter().position(|f| f.flag == *id).unwrap_or_else(|| {
+                    self.on_flags.push(Found::new(*id, space, &meshes));
+                    self.on_flags.len() - 1
+                });
+                shapes.push(self.on_flags[at].triangles.clone());
+            }
+        }
+        all
+    }
+
     /// The map's objects and the copies of them that the scene objects in
     /// `ids` are drawn as: a piece's first scene object is its object, the
     /// others its copies; a door is the objects its Animator moves.
@@ -5343,7 +5478,7 @@ impl Live {
             pipeline: scene.look.pipeline(),
             ramp: self.actors.first().and_then(|a| a.chara.ramp.clone()),
             effects: Some(effects),
-            camera_depth: self.keep_depth,
+            camera_depth: self.keep_depth || self.outlines.iter().any(|o| o.behind < 1.0),
             clock: self.clock,
             alpha_to_coverage: self.smooth_edges,
             ..Default::default()
@@ -5475,11 +5610,21 @@ impl Live {
         }
         let held = self.prepare(scene, background);
         let scene = held.as_ref().unwrap_or(scene);
+        let glided = self.glide.as_ref().map(|g| g.at(scene, &self.lit_at_last(scene)));
+        let scene = glided.as_ref().map_or(scene, |(scene, _)| scene);
+        let mut env = self.environment(scene, background);
+        if let Some((scene, effects)) = &glided {
+            let backdrop = env.effects.as_ref().and_then(|e| e.backdrop);
+            env.effects = Some(StudioEffects {
+                backdrop,
+                ..effects.clone()
+            });
+            self.renderer.set_map_sun(scene.map_sun());
+        }
+        let furniture = self.under_flags(scene);
         let target = self.target.as_ref().expect("made above");
-        let env = self.environment(scene, background);
-        let mut env = env;
         let mut draws = Vec::new();
-        let mut outlined = Vec::new();
+        let mut outlined = vec![Vec::new(); self.outlines.len()];
         let look = MapLook {
             shown: self.map.shown,
             ..self.map_look(scene)
@@ -5496,8 +5641,10 @@ impl Live {
         for actor in self.actors.iter().filter(|a| a.warm && scene.shown(a.id)) {
             let from = draws.len();
             draws.extend(actor.chara.scene.pose());
-            if self.outline.as_ref().is_some_and(|o| o.objects.contains(&actor.id)) {
-                outlined.extend(from..draws.len());
+            for (o, theirs) in self.outlines.iter().zip(&mut outlined) {
+                if o.objects.contains(&actor.id) {
+                    theirs.extend(from..draws.len());
+                }
             }
             for (i, draw) in draws.iter().enumerate().skip(from) {
                 let painted = draw.renderer.finish.unwrap_or(actor.chara.finish);
@@ -5538,21 +5685,22 @@ impl Live {
             .into_iter()
             .filter_map(|(finish, draws)| colors(finish).map(|colors| rk_render::effects::OwnColors { draws, colors }))
             .collect();
-        // Selected map pieces and doors are outlined too: the map's objects
-        // and the copies drawn for duplicates.
-        let (map_objects, map_copies) = self
-            .outline
-            .as_ref()
-            .map(|o| self.outlined_map(scene, &o.objects))
-            .unwrap_or_default();
-        let any = !outlined.is_empty() || !map_objects.is_empty() || !map_copies.is_empty();
-        if let Some(o) = self.outline.as_ref().filter(|_| any) {
-            env.highlight = Some(rk_render::highlight::Highlight {
-                draws: outlined,
+        // Map pieces and doors are outlined too, as the map's objects and
+        // the copies drawn for duplicates, and what a game's hotspots are on.
+        for ((o, draws), shapes) in self.outlines.iter().zip(outlined).zip(furniture) {
+            let (map_objects, map_copies) = self.outlined_map(scene, &o.objects);
+            env.highlights.push(rk_render::highlight::Highlight {
+                draws,
                 map_objects,
                 map_copies,
+                shapes,
                 color: o.color,
+                edge: o.edge,
+                fill: o.fill,
                 width: o.width,
+                edge_width: o.edge_width,
+                behind: o.behind,
+                as_shown: o.in_game,
             });
         }
         self.renderer
@@ -5584,7 +5732,7 @@ impl Live {
 
     /// Draws a transform gizmo into its layer of `size` pixels, as the
     /// viewport's camera sees it, and returns the id egui shows it under.
-    pub fn paint_gizmo(&mut self, size: [u32; 2], view_proj: Mat4, mesh: &Mesh) -> egui::TextureId {
+    pub fn paint_gizmo(&mut self, size: [u32; 2], view_proj: Mat4, mesh: &GizmoMesh) -> egui::TextureId {
         let size = [size[0].max(1), size[1].max(1)];
         let eye = self.cam.orbit.camera().eye;
         self.gizmo.paint(&self.render_state, size, view_proj, eye, mesh)
@@ -5613,39 +5761,141 @@ impl Live {
 
     /// `pick` among the characters that are not in `except`.
     fn cast(&self, scene: &Scene, origin: Vec3, dir: Vec3, except: &[ObjectId]) -> Option<(ObjectId, f32)> {
-        let mut best: Option<(ObjectId, f32)> = None;
-        let wanted = |a: &&Actor| scene.shown(a.id) && !except.contains(&a.id);
-        for actor in self.actors.iter().filter(wanted) {
-            for draw in actor.chara.scene.pose() {
-                if draw.renderer.cast_shadows == ShadowCasting::ShadowsOnly {
-                    continue;
-                }
-                let reach = best.map_or(f32::MAX, |(_, t)| t);
-                if draw.bounds.is_some_and(|b| !ray_meets_box(origin, dir, b, reach)) {
-                    continue;
-                }
-                let positions = draw.positions();
-                let mesh = draw.mesh;
-                for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
-                    let first = sub.first_index as usize;
-                    let Some(indices) = mesh.indices.get(first..first + sub.index_count as usize) else {
+        self.actors
+            .iter()
+            .filter(|a| scene.shown(a.id) && !except.contains(&a.id))
+            .filter_map(|a| Some((a.id, self.meets(scene, a.id, origin, dir)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Points around a character, or a piece or a door of the map, that tell
+    /// how large it is on the screen. A character's are its joints and the
+    /// top of its head.
+    pub fn around(&self, scene: &Scene, id: ObjectId) -> Vec<Vec3> {
+        if let Some(actor) = self.actors.iter().find(|a| a.id == id) {
+            /// The top of the hair over the joint of the head, in metres.
+            const TOP: f32 = 0.25;
+            /// How thick a limb is around its joints.
+            const LIMB: f32 = 0.05;
+            const JOINTS: [&str; 5] = ["cf_j_head", "cf_j_neck", "cf_j_spine03", "cf_j_hips", "cf_j_waist01"];
+            const PAIRS: [&str; 6] = [
+                "cf_j_arm00",
+                "cf_j_forearm01",
+                "cf_j_hand",
+                "cf_j_leg01",
+                "cf_j_leg03",
+                "cf_j_toes",
+            ];
+            let chara = &actor.chara;
+            let joint = |name: &str| Some(chara.scene.world_of(chara.scene.find(chara.top, name)?));
+            let sides = PAIRS.iter().flat_map(|n| [format!("{n}_L"), format!("{n}_R")]);
+            let mut out = Vec::new();
+            for m in JOINTS
+                .iter()
+                .filter_map(|n| joint(n))
+                .chain(sides.filter_map(|n| joint(&n)))
+            {
+                let at = m.w_axis.truncate();
+                out.extend([Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|side| at + side * LIMB));
+            }
+            out.extend(joint("cf_j_head").map(|m| m.transform_point3(Vec3::Y * TOP)));
+            return out;
+        }
+        let corners = self.map_parts(scene, id).into_iter().flat_map(|(piece, m)| {
+            let (lo, hi) = (Vec3::from(piece.bounds.0), Vec3::from(piece.bounds.1));
+            (0..8).map(move |i| {
+                let side = |bit: usize, a: f32, b: f32| if i & bit == 0 { a } else { b };
+                m.transform_point3(Vec3::new(side(1, lo.x, hi.x), side(2, lo.y, hi.y), side(4, lo.z, hi.z)))
+            })
+        });
+        let out: Vec<Vec3> = corners.collect();
+        match out.is_empty() {
+            true => vec![scene.world(id).w_axis.truncate()],
+            false => out,
+        }
+    }
+
+    /// The map's meshes a scene object is, and where they are in the world.
+    fn map_parts(&self, scene: &Scene, id: ObjectId) -> Vec<(&MapPiece, glam::Mat4)> {
+        let Some((ground, placed)) = self.map_ground(&[]) else {
+            return Vec::new();
+        };
+        let moved = self.map_moved();
+        let copy = self.map.copies.iter().find(|(_, _, owner)| *owner == id);
+        let parts: Vec<(usize, glam::Mat4)> = match copy {
+            Some((object, m, _)) => vec![(*object, *m)],
+            None => {
+                let place = |o: usize| moved.iter().find(|m| m.0 == o).map_or(glam::Mat4::IDENTITY, |m| m.1);
+                let objects = self.map_objects_of(scene, &[id]).into_iter();
+                objects.map(|o| (o, place(o))).collect()
+            }
+        };
+        let root = placed.rigid();
+        let shown = parts.into_iter().map(|(o, m)| (o, root * m));
+        shown
+            // One with no size is hidden.
+            .filter(|(_, m)| m.determinant().abs() > 1e-9)
+            .flat_map(|(o, m)| ground.pieces.iter().filter(move |p| p.object == o).map(move |p| (p, m)))
+            .collect()
+    }
+
+    /// How far along a ray a character, or a piece or a door of the map, is
+    /// met: by its triangles, on the CPU. For a character that is a few
+    /// milliseconds, so the same ray gets the same answer for a moment.
+    pub fn meets(&self, scene: &Scene, id: ObjectId, origin: Vec3, dir: Vec3) -> Option<f32> {
+        let Some(actor) = self.actors.iter().find(|a| a.id == id) else {
+            let far = |(piece, m): (&MapPiece, glam::Mat4)| {
+                let back = m.inverse();
+                let ground = self.map.ground.as_ref()?;
+                ground.hit_object(piece.object, back.transform_point3(origin), back.transform_vector3(dir))
+            };
+            return self
+                .map_parts(scene, id)
+                .into_iter()
+                .filter_map(far)
+                .min_by(f32::total_cmp);
+        };
+        let mut met = self.met.borrow_mut();
+        met.retain(|m| m.at.elapsed() < MET_FOR);
+        if let Some(known) = met.iter().find(|m| m.id == id && m.ray == (origin, dir)) {
+            return known.far;
+        }
+        let far = Self::character_met(actor, origin, dir);
+        met.push(Met {
+            id,
+            ray: (origin, dir),
+            far,
+            at: std::time::Instant::now(),
+        });
+        far
+    }
+
+    fn character_met(actor: &Actor, origin: Vec3, dir: Vec3) -> Option<f32> {
+        let mut nearest: Option<f32> = None;
+        for draw in actor.chara.scene.pose() {
+            if draw.renderer.cast_shadows == ShadowCasting::ShadowsOnly {
+                continue;
+            }
+            let reach = nearest.unwrap_or(f32::MAX);
+            if draw.bounds.is_some_and(|b| !ray_meets_box(origin, dir, b, reach)) {
+                continue;
+            }
+            let positions = draw.positions();
+            let mesh = draw.mesh;
+            for sub in mesh.submeshes.iter().filter(|s| s.topology == 0) {
+                let first = sub.first_index as usize;
+                let indices = mesh.indices.get(first..first + sub.index_count as usize);
+                for triangle in indices.unwrap_or_default().chunks_exact(3) {
+                    let corner = |i: usize| positions.get(triangle[i] as usize).copied().map(Vec3::from);
+                    let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
                         continue;
                     };
-                    for triangle in indices.chunks_exact(3) {
-                        let corner = |i: usize| positions.get(triangle[i] as usize).copied().map(Vec3::from);
-                        let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
-                            continue;
-                        };
-                        if let Some(t) = ray_meets_triangle(origin, dir, a, b, c) {
-                            if best.is_none_or(|(_, nearest)| t < nearest) {
-                                best = Some((actor.id, t));
-                            }
-                        }
-                    }
+                    let t = ray_meets_triangle(origin, dir, a, b, c);
+                    nearest = t.into_iter().chain(nearest).min_by(f32::total_cmp);
                 }
             }
         }
-        best
+        nearest
     }
 
     /// The shown characters and where their bones are in the world, for
@@ -6035,7 +6285,7 @@ mod tests {
         std::fs::create_dir_all(home).unwrap();
         let mut st = crate::state::State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", 1).unwrap();
+        st.new_project(&home.join("P"), "P", 2).unwrap();
         let mut own = Vec::new();
         for (name, bytes) in cards {
             let file = home.join(format!("{name}.png"));

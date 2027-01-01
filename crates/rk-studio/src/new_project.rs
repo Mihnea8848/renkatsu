@@ -112,7 +112,8 @@ fn body(ui: &mut Ui, k: &Look, rect: Rect, form: &mut ProjectForm, come: f32, fr
     );
     let picture = cards.with_max_x(left + (cards.height() * 16.0 / 9.0).min(cards.width() - 270.0));
     preview(ui, picture, form, &templates);
-    let high = (cards.height() - 2.0 * GAP) / 3.0;
+    let starts = crate::templates::BUILT_IN.len() as f32;
+    let high = (cards.height() - (starts - 1.0) * GAP) / starts;
     for (n, template) in templates.iter().take(crate::templates::BUILT_IN.len()).enumerate() {
         let come = ease_out((come - 0.25 - 0.1 * n as f32) / 0.45);
         let row = Rect::from_min_size(
@@ -225,6 +226,7 @@ fn preview(ui: &Ui, rect: Rect, form: &ProjectForm, templates: &[Template]) {
         let own = templates.get(n).and_then(Template::preview);
         let texture = match own.and_then(|file| crate::project_settings::texture(ui.ctx(), &file)) {
             None if n == 0 => brand::texture(ui, Art::ReadyScene),
+            None if n == 1 => brand::texture(ui, Art::NovelScene),
             None => Some(ground(ui.ctx())),
             texture => texture,
         };
@@ -259,7 +261,7 @@ fn ground(ctx: &egui::Context) -> egui::TextureHandle {
     texture
 }
 
-/// One of the three starts: a row with its name and what it holds.
+/// One of the starts that come with Renkatsu: a row with its name and what it holds.
 fn start(ui: &mut Ui, k: &Look, form: &mut ProjectForm, n: usize, template: &Template) {
     let rect = ui.max_rect();
     let can = form.can_make(template);

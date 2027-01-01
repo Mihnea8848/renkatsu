@@ -1,0 +1,150 @@
+# A short story to start from. The game begins at "label start".
+
+define a = Character("Aki", image="aki", color="#e0559a")
+
+actor aki:
+    card "Characters/Aki.png"
+    expression happy = face(eyes=3, mouth=1)
+    pose standing = "Standing"
+
+# What the story remembers. Saves keep it, and going back restores it.
+default has_book = False
+default book_returned = False
+default asked = False
+default has_novel = False
+default novel_given = False
+
+# The times of a day, and where Aki is at each. "Path" and "Aisle" are flags
+# in the scenes.
+clock slots "Morning" "Afternoon" "Evening"
+clock schedule aki:
+    "Morning" "Courtyard" at spot("Path")
+    "Afternoon" "Library" at spot("Aisle")
+    "Evening" "Courtyard" at spot("Path")
+
+# The map. Its picture goes in Story/images and its name after "school":
+#     map "school" "school.png"
+# Move places, in the bar over the viewport, drags the places to their spots.
+map "school"
+place "Bedroom" map "school" at (520, 720) icon "bed" jump bedroom
+place "Courtyard" map "school" at (960, 330) icon "park" jump courtyard
+place "Library" map "school" at (1400, 720) icon "library" jump library refuse "The library opens in the afternoon." if renkatsu.clock.time == "Morning"
+
+# The buttons at the top of the screen.
+hud button "Map" map "school"
+hud button "Bag" if has_book or has_novel call bag
+hud button "Wait" jump wait
+
+label start:
+    scene bedroom with fade
+    place here "Bedroom"
+    "Monday morning. A library book is due back today. It must be in the bookcase."
+    jump bedroom
+
+# Each place opens its scene, waits for a click, and starts over.
+
+label bedroom:
+    scene bedroom
+    pick:
+        "Bookcase" caption "Bookcase" mark look:
+            if has_book or book_returned:
+                "The rest of the books can stay."
+            else:
+                $ has_book = True
+                "The book goes into the bag."
+        "Bed" caption "Bed" mark use:
+            if renkatsu.clock.time == "Evening":
+                jump night
+            "It is too early to sleep."
+    jump bedroom
+
+label courtyard:
+    scene courtyard
+    if renkatsu.where("aki") == "Courtyard":
+        show aki standing
+    pick:
+        aki caption "Talk":
+            call talk
+        "Main building" caption "Library" mark exit:
+            if renkatsu.clock.time == "Morning":
+                "The library opens in the afternoon."
+            else:
+                jump library
+    jump courtyard
+
+label library:
+    scene library
+    place here "Library"
+    if renkatsu.where("aki") == "Library":
+        show aki standing
+    pick:
+        aki caption "Talk":
+            call talk
+        "Counter" caption "Counter" mark use:
+            if has_book:
+                $ has_book = False
+                $ book_returned = True
+                "The book is back in time."
+            else:
+                "Books are returned here."
+        "Shelf" caption "Shelf" mark look:
+            if asked and not has_novel and not novel_given:
+                $ has_novel = True
+                "A novel with a blue cover stands between two dictionaries."
+            else:
+                "Novels, dictionaries and a few atlases."
+        "Door" caption "Courtyard" mark exit:
+            place here "Courtyard"
+            jump courtyard
+    jump library
+
+# Called from both places. "return" goes back to where it was called.
+label talk:
+    shot "Close"
+    if has_novel:
+        $ has_novel = False
+        $ novel_given = True
+        a happy "The blue one! Where was it?"
+        a "Thank you. I will start it tonight."
+    elif novel_given:
+        a happy "Only two chapters left."
+    elif asked:
+        a "It has a blue cover. It must be on one of the shelves."
+    else:
+        a "Hello. Is that library book still at home?"
+        menu:
+            "It goes back today.":
+                $ asked = True
+                a happy "Then please look for a novel for me. It has a blue cover."
+            "There is still time.":
+                a "The library closes in the evening."
+    shot "Wide"
+    return
+
+label bag:
+    if has_book:
+        "The library book, due today."
+    if has_novel:
+        "A novel with a blue cover, for Aki."
+    return
+
+label wait:
+    if renkatsu.clock.time == "Evening":
+        "It is getting late. Time to go to bed."
+    else:
+        clock advance
+    # Enter the place again, so that Aki comes or goes with the time.
+    jump expression renkatsu.here().lower()
+
+label night:
+    scene
+    with fade
+    if book_returned and novel_given:
+        "The book is back in the library, and Aki has her novel."
+    elif book_returned:
+        "The book is back in the library."
+    elif novel_given:
+        "Aki has her novel, but the library book is a day late."
+    else:
+        "The library book is a day late."
+    return

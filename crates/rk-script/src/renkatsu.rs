@@ -11,9 +11,12 @@
 //! notes/research/renpy-checks/3-game-export-ide.md, section 2.3.
 
 use crate::ast::Value;
+use crate::clock;
 use crate::help;
+use crate::hud;
 use crate::lexer::Lexer;
 use crate::parser::{self, PResult};
+use crate::place;
 use crate::statements::{BlockKind, Registry, StatementDef};
 
 /// The words that start Renkatsu statements. None of them can be the
@@ -29,7 +32,26 @@ pub const STATEMENTS: &[&str] = &[
     "light",
     "door",
     "prop",
+    "map",
+    "map open",
     "map time",
+    "place",
+    "place here",
+    "hud button",
+    "hud show",
+    "hud hide",
+    "daytime",
+    "weather",
+    "event",
+    "clock hours",
+    "clock slots",
+    "clock days",
+    "clock variables",
+    "clock schedule",
+    "clock advance",
+    "clock set",
+    "clock next day",
+    "pick",
     "timeline play",
     "timeline wait",
     "timeline loop",
@@ -68,21 +90,21 @@ pub const FACE_VALUES: &[&str] = &[
     "tongue",
 ];
 
-fn text(s: &str) -> Value {
+pub(crate) fn text(s: &str) -> Value {
     Value::Text(s.to_string())
 }
 
-fn dict(fields: Vec<(&str, Value)>) -> Value {
+pub(crate) fn dict(fields: Vec<(&str, Value)>) -> Value {
     Value::Dict(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-fn simple(l: &mut Lexer<'_>, what: &str) -> PResult<Value> {
+pub(crate) fn simple(l: &mut Lexer<'_>, what: &str) -> PResult<Value> {
     let e = l.simple_expression(false, true, false)?;
     parser::require(l, e, what).map(Value::Expr)
 }
 
 /// A character's image tag.
-fn tag(l: &mut Lexer<'_>) -> PResult<Value> {
+pub(crate) fn tag(l: &mut Lexer<'_>) -> PResult<Value> {
     let n = l.image_name_component();
     parser::require(l, n, "image tag").map(text)
 }
@@ -99,7 +121,7 @@ fn one_of(l: &mut Lexer<'_>, words: &[&str]) -> PResult<Value> {
 
 /// Options after the statement's main part: `option value` pairs, or
 /// single words, until the end of the line.
-fn options(l: &mut Lexer<'_>, valued: &[&str], flags: &[&str]) -> PResult<Vec<(String, Value)>> {
+pub(crate) fn options(l: &mut Lexer<'_>, valued: &[&str], flags: &[&str]) -> PResult<Vec<(String, Value)>> {
     let mut out: Vec<(String, Value)> = Vec::new();
     while !l.eol() {
         let found = valued
@@ -125,7 +147,7 @@ fn options(l: &mut Lexer<'_>, valued: &[&str], flags: &[&str]) -> PResult<Vec<(S
     Ok(out)
 }
 
-fn with_options(mut fields: Vec<(&str, Value)>, options: Vec<(String, Value)>) -> Value {
+pub(crate) fn with_options(mut fields: Vec<(&str, Value)>, options: Vec<(String, Value)>) -> Value {
     let mut out: Vec<(String, Value)> = fields.drain(..).map(|(k, v)| (k.to_string(), v)).collect();
     out.extend(options);
     Value::Dict(out)
@@ -292,6 +314,30 @@ fn parse_map_time(l: &mut Lexer<'_>) -> PResult<Value> {
     Ok(dict(vec![("time", time)]))
 }
 
+/// `daytime "Dusk" [over 3.0]`, `daytime off [over 1.0]`.
+fn parse_daytime(l: &mut Lexer<'_>) -> PResult<Value> {
+    parse_shown(l, "time", "time of day")
+}
+
+/// `weather "Rain" [over 3.0]`, `weather off [over 1.0]`.
+fn parse_weather(l: &mut Lexer<'_>) -> PResult<Value> {
+    parse_shown(l, "weather", "weather")
+}
+
+/// `event "Blackout" [over 3.0]`, `event off [over 1.0]`.
+fn parse_event(l: &mut Lexer<'_>) -> PResult<Value> {
+    parse_shown(l, "event", "event")
+}
+
+fn parse_shown(l: &mut Lexer<'_>, field: &'static str, kind: &str) -> PResult<Value> {
+    let shown = match l.keyword("off") {
+        true => ("off", Value::Bool(true)),
+        false => (field, simple(l, kind)?),
+    };
+    let options = options(l, &["over"], &[])?;
+    Ok(with_options(vec![shown], options))
+}
+
 /// `timeline play "enter" [to "kiss"] [loop] [wait]`.
 fn parse_timeline_play(l: &mut Lexer<'_>) -> PResult<Value> {
     let from = simple(l, "marker")?;
@@ -336,7 +382,8 @@ fn parse_timeline_seek(l: &mut Lexer<'_>) -> PResult<Value> {
 }
 
 pub(crate) fn add_statements(r: &mut Registry) {
-    let parsers: [(&str, crate::statements::ParseFn); 16] = [
+    r.add_builtin("pick", crate::pick::pick_statement);
+    let parsers: [(&str, crate::statements::ParseFn); 19] = [
         ("actor", parse_actor),
         ("clothes", parse_clothes),
         ("pose", parse_pose),
@@ -348,17 +395,22 @@ pub(crate) fn add_statements(r: &mut Registry) {
         ("door", parse_door),
         ("prop", parse_prop),
         ("map time", parse_map_time),
+        ("daytime", parse_daytime),
+        ("weather", parse_weather),
+        ("event", parse_event),
         ("timeline play", parse_timeline_play),
         ("timeline wait", parse_timeline_wait),
         ("timeline loop", parse_timeline_loop),
         ("timeline stop", parse_timeline_stop),
         ("timeline seek", parse_timeline_seek),
     ];
-    for (name, parse) in parsers {
+    let declarations = [&clock::DECLARATIONS[..], &place::DECLARATIONS, &hud::DECLARATIONS].concat();
+    let moves = [&clock::MOVES[..], &place::MOVES, &hud::MOVES].concat();
+    for (name, parse) in parsers.into_iter().chain(declarations.iter().copied()).chain(moves) {
         debug_assert!(STATEMENTS.contains(&name));
         let mut def = StatementDef::new(name, parse);
-        if name == "actor" {
-            // A declaration, as `define` and `image` are.
+        if name == "actor" || declarations.iter().any(|(d, _)| *d == name) {
+            // As `define` and `image` are.
             def.block = BlockKind::Possible;
             def.init = true;
         }

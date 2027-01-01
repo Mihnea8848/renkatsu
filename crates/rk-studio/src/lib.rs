@@ -10,6 +10,7 @@ mod about;
 mod anim_import;
 mod animations;
 mod archive;
+mod bar;
 mod bones;
 mod brand;
 mod breath;
@@ -20,6 +21,17 @@ mod chrome;
 mod content;
 mod content_panel;
 mod cues;
+mod day_bar;
+mod daytime_boxes;
+mod daytime_edit;
+mod daytime_list;
+mod daytime_menu;
+mod daytime_page;
+mod daytime_slots;
+mod daytime_tab;
+mod daytime_tree;
+mod daytime_value;
+mod daytimes;
 mod design;
 mod dialogs;
 mod editor;
@@ -27,7 +39,9 @@ mod game;
 mod game_voices;
 mod gizmo;
 mod gizmo_pass;
+mod glide;
 mod grid_pass;
+mod hint;
 mod home;
 mod jobs;
 mod keycaps;
@@ -42,6 +56,7 @@ mod map_library;
 mod map_menu;
 mod map_pieces;
 mod maps;
+mod memory;
 mod modes;
 mod mods;
 mod mugshot;
@@ -51,8 +66,11 @@ mod packages;
 mod pages;
 mod pair_drop;
 mod panels;
+mod parts;
 pub mod pictures;
+mod plate;
 pub mod player;
+mod pointing;
 mod popup;
 mod poses;
 mod preferences;
@@ -89,6 +107,7 @@ mod words;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
+use daytimes::Category;
 use design::{Design, Overlays, TitleBar};
 use eframe::egui_wgpu::{self, wgpu};
 use egui_dock::{DockArea, DockState};
@@ -103,6 +122,7 @@ enum Bottom {
     Content,
     Console,
     Timeline,
+    TimesOfDay,
 }
 
 /// The ways of showing work that scripted pictures can ask for, on
@@ -183,6 +203,11 @@ struct Cli {
     /// screenshot would not, to picture it.
     #[arg(long, hide = true)]
     project_selector: bool,
+    /// Make the project that `--project` names from this template, by its
+    /// place in the list, or choose it in the new project window, to
+    /// picture it.
+    #[arg(long, hide = true)]
+    template: Option<usize>,
     /// Show work in progress in this way, on sample jobs, to picture it.
     #[arg(long, hide = true, value_enum)]
     loading: Option<Picture>,
@@ -429,6 +454,13 @@ struct Cli {
     /// The map's time of day: day, evening or night.
     #[arg(long, hide = true)]
     map_time: Option<String>,
+    /// Show the scene at this time of day.
+    #[arg(long, hide = true)]
+    daytime: Option<String>,
+    #[arg(long, hide = true)]
+    weather: Option<String>,
+    #[arg(long, hide = true)]
+    event: Option<String>,
     /// Start with the Maps library open, to picture it.
     #[arg(long, hide = true)]
     map_library: bool,
@@ -721,7 +753,7 @@ fn named_archive(cli: &Cli) -> Option<&PathBuf> {
 /// project or card was named, and the settings ask for it. A scripted
 /// picture shows it only when it names a layout.
 fn starts_on_selector(cli: &Cli, settings: &settings::Settings) -> bool {
-    if named_archive(cli).is_some() {
+    if named_archive(cli).is_some() || cli.template.is_some() {
         return true;
     }
     cli.project.is_none()
@@ -801,6 +833,11 @@ impl Studio {
         cc.egui_ctx.set_fonts(fonts());
         cc.egui_ctx.all_styles_mut(|s| {
             look.t.apply(s, look.d.text);
+            if cli.hover.is_some() {
+                // Its pointer moves in every frame, and never seems to rest.
+                s.interaction.tooltip_delay = 0.0;
+                s.interaction.show_tooltips_only_when_still = false;
+            }
             // A picture must not catch a menu halfway through fading in.
             if cli.screenshot.is_some() && cli.film.is_none() {
                 s.animation_time = 0.0;
@@ -911,6 +948,16 @@ impl Studio {
         if fresh {
             // A project that is pictured as still opening has no character yet.
             state.start_fresh(cli.card.is_empty() && cli.loading != Some(Picture::Opening));
+        }
+        if let Some(n) = cli.template {
+            if let Some(root) = &cli.project {
+                let name = root.file_name().unwrap_or_default().to_string_lossy();
+                state.new_project(root, &name, n)?;
+            } else {
+                let mut form = state.new_form();
+                form.template = n;
+                state.modal = Some(dialogs::Modal::Project(form));
+            }
         }
         state.remember();
         for card in &cli.card {
@@ -1153,6 +1200,13 @@ impl Studio {
             }
         }
         state.animations.refresh(&state.project);
+        for (category, name) in [
+            (Category::Time, &cli.daytime),
+            (Category::Weather, &cli.weather),
+            (Category::Event, &cli.event),
+        ] {
+            state.doc.times.pick(category, name.clone());
+        }
         state.open_folder(project::FOLDERS[cli.folder.unwrap_or(0).min(project::FOLDERS.len() - 1)]);
         if cli.animation_importer {
             state.importer = Some(anim_import::Importer::new(None));
@@ -1252,6 +1306,7 @@ impl Studio {
             Bottom::Content => Panel::Content,
             Bottom::Console => Panel::Console,
             Bottom::Timeline => Panel::Timeline,
+            Bottom::TimesOfDay => Panel::TimesOfDay,
         };
         let bake_pending = cli.anim_bake;
         let share = cli.viewport_share.unwrap_or(0.75).clamp(0.2, 0.9);
@@ -1260,21 +1315,19 @@ impl Studio {
             (Some(file), Some(dir)) => Some(story::StoryRun::start(&state, file, dir.clone())?),
             _ => None,
         };
+        // A scripted run always has the default layout.
+        let kept = (!state.scripted).then(panels::saved_layout).flatten();
         Ok(Studio {
             look,
             state,
-            // A picture of the window is always of the default layout.
-            dock: match cli.screenshot {
-                None => panels::saved_layout().unwrap_or_else(|| panels::default_layout(bottom, share)),
-                Some(_) => panels::default_layout(bottom, share),
-            },
+            dock: kept.unwrap_or_else(|| panels::default_layout(bottom, share)),
             bottom,
             bake_pending,
             screenshot: cli.screenshot.clone(),
             film: (cli.film.unwrap_or(1), 0),
             game_run: match &cli.game_shots {
                 Some(dir) => {
-                    let clicks = cli.click.iter().map(|c| (c.at, c.right)).collect();
+                    let clicks = cli.click.iter().map(game::Hand::of).collect();
                     let begin = match &cli.game_line {
                         Some((file, line)) => game::Begin::Line {
                             file: file.clone(),
@@ -1327,6 +1380,16 @@ impl Studio {
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    for (name, bytes) in [
+        (theme::FILLED, egui_phosphor::Variant::Fill.font_bytes()),
+        (theme::ICONS_GAME, include_bytes!("../assets/fonts/game-icons.ttf")),
+    ] {
+        let data = egui::FontData::from_static(bytes);
+        fonts.font_data.insert(name.into(), data.into());
+        fonts
+            .families
+            .insert(egui::FontFamily::Name(name.into()), vec![name.into()]);
+    }
     let fallback = fonts
         .families
         .get(&egui::FontFamily::Proportional)
@@ -1352,11 +1415,6 @@ fn fonts() -> egui::FontDefinitions {
         "interface-semibold",
         Some(include_bytes!("../assets/fonts/OpenSans-SemiBold.ttf").to_vec()),
         egui::FontFamily::Name(theme::SEMIBOLD.into()),
-    );
-    add(
-        "icons-filled",
-        Some(egui_phosphor::Variant::Fill.font_bytes().to_vec()),
-        egui::FontFamily::Name(theme::FILLED.into()),
     );
     add(
         "console",
@@ -1394,7 +1452,7 @@ fn fonts() -> egui::FontDefinitions {
 impl eframe::App for Studio {
     fn on_exit(&mut self) {
         popup::close(&mut self.state, true);
-        if self.screenshot.is_none() {
+        if !self.state.scripted {
             if let Err(e) = panels::save_layout(&self.dock) {
                 eprintln!("The layout could not be kept: {e:#}");
             }
@@ -1501,6 +1559,7 @@ impl eframe::App for Studio {
             game::frame(ctx, &mut self.state);
             popup::frame(&mut self.state);
         }
+        hint::show(ctx, self.state.settings.hover_help);
         let t = k.t;
 
         // The title bar is a strip of its own, a shade darker than the menu
@@ -1533,10 +1592,12 @@ impl eframe::App for Studio {
             self.editor(ui, &k);
         }
 
+        daytime_list::show(ctx, &k, &mut self.state);
         preferences::show(ctx, &k, &mut self.state);
         if !opening {
             project_settings::show(ctx, &k, &mut self.state);
         }
+        hint::follow(ctx, &mut self.state);
         templates::show_window(ctx, &k, &mut self.state);
         shortcuts::show(ctx, &k, &mut self.state);
         about::show(ctx, &k, &mut self.state);
@@ -1585,18 +1646,7 @@ impl eframe::App for Studio {
                 Some(tab) => {
                     self.dock.remove_tab(tab);
                 }
-                None => {
-                    let beside = [Panel::Content, Panel::Timeline]
-                        .iter()
-                        .find_map(|p| self.dock.find_tab(p));
-                    if let Some(tab) = beside {
-                        self.dock.set_focused_node_and_surface(tab.node_path());
-                    }
-                    panels::open(&mut self.dock, Panel::Console);
-                    if let Some(tab) = self.dock.find_tab(&Panel::Console) {
-                        let _ = self.dock.set_active_tab(tab);
-                    }
-                }
+                None => panels::open_below(&mut self.dock, Panel::Console),
             }
         }
         self.state.console_open = self.dock.find_tab(&Panel::Console).is_some();
@@ -1699,10 +1749,10 @@ impl eframe::App for Studio {
         // Posing by hand was switched on: the Timeline, which lists her
         // bones, comes forward.
         if std::mem::take(&mut self.state.show_timeline) {
-            panels::open(&mut self.dock, Panel::Timeline);
-            if let Some(tab) = self.dock.find_tab(&Panel::Timeline) {
-                let _ = self.dock.set_active_tab(tab);
-            }
+            panels::open_below(&mut self.dock, Panel::Timeline);
+        }
+        if std::mem::take(&mut self.state.daytime_tab.asked) {
+            panels::open_below(&mut self.dock, Panel::TimesOfDay);
         }
 
         // Frames come as often as the display shows them unless the user
@@ -1823,7 +1873,9 @@ impl Studio {
                     viewport::show(ui, &k, &mut self.state, None);
                     return;
                 }
-                self.state.story.poll(&self.state.project, ui.ctx());
+                if let Some(clock) = self.state.story.poll(&self.state.project, ui.ctx()) {
+                    self.state.daytimes.set_clock(clock, &mut self.state.doc.times);
+                }
                 if panels::settle_story(&mut self.dock, &mut self.state.story) {
                     self.state.say("Story stays with the viewport");
                 }
@@ -2101,7 +2153,7 @@ pub(crate) fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Resu
 
 /// The editor's `main`.
 pub fn main() -> Result<()> {
-    give_memory_back();
+    memory::set_up();
     let result = run();
     // Without a console nobody reads the error, so it is shown in a box.
     if let Err(e) = &result {
@@ -2118,21 +2170,6 @@ pub fn main() -> Result<()> {
 
 /// The smallest the editor's window gets.
 const EDITOR_LEAST: egui::Vec2 = egui::Vec2::new(960.0, 600.0);
-
-/// glibc raises the size from which it hands freed memory back to the
-/// system as a program goes, up to 32 MB. The pictures of every character
-/// built then stay with the process, about 1 GB each time one is built again.
-fn give_memory_back() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
-        extern "C" {
-            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
-        }
-        // SAFETY: glibc's own function, called before other threads start.
-        unsafe { mallopt(M_MMAP_THRESHOLD, 1 << 20) };
-    }
-}
 
 /// What a window that shows a scene asks of the graphics card.
 fn set_up_graphics(options: &mut egui_wgpu::WgpuConfiguration, settings: &settings::Settings) {

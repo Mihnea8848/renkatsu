@@ -18,6 +18,7 @@ import os
 import sys
 
 import _rk
+import _rk_host
 import _rk_revertable
 import _rk_subst
 import _rk_ui
@@ -35,6 +36,12 @@ def warn(message):
     if message not in told:
         told.add(message)
         print(message)
+
+
+# What a hotspot over a thing of the scene is highlighted with, as
+# crate::ui::Over has it.
+HIGHLIGHT_COLORS = ("highlight", "idle_highlight", "highlight_fill", "idle_highlight_fill", "highlight_edge")
+BEHIND = ("hidden", "fainter", "visible")
 
 
 class Code(object):
@@ -257,9 +264,12 @@ def variant(name):
 
 def locate(name):
     """A file's path in the project: from `Story`, from its `images`, or
-    from the project itself. None if it is not there."""
+    from the project itself, or one of Renkatsu's own. None if it is not
+    there."""
 
     context = _context()
+    if _rk_host.is_builtin(name):
+        return name
     if context.root is None or os.path.isabs(name) or ".." in name.replace("\\", "/").split("/"):
         return None
     if name not in context.files:
@@ -329,8 +339,8 @@ def _corners(value):
 def _shadow(value):
     if not value:
         return None
-    x, y, color = value
-    return [float(x), float(y), _color(color)]
+    x, y, color, blur = tuple(value) + (0,) * (4 - len(value))
+    return [float(x), float(y), _color(color), float(blur)]
 
 
 def _outlines(value):
@@ -348,7 +358,7 @@ PLACE = {
     "yfill": _flag, "clipping": _flag,
 }
 WINDOW = {
-    "rounded": _corners, "border": _number, "border_color": _color, "shadow": _shadow,
+    "rounded": _corners, "border": _number, "border_color": _color, "shadow": _shadow, "zoom": _number,
     "size_group": lambda v: None if v is None else str(v), "spacing": _number, "first_spacing": _number,
     "xspacing": _number, "yspacing": _number, "box_wrap": _flag, "box_wrap_spacing": _number, "box_reverse": _flag,
     "xfit": _flag, "yfit": _flag,
@@ -436,6 +446,7 @@ class Look(object):
     def __init__(self, style, properties, groups, parts=()):
         self.style = style
         self.own = settle([properties])
+        self.pin = getattr(properties.get("pos"), "place", None)
         self.groups = groups
         self.parts = parts
 
@@ -452,6 +463,8 @@ class Look(object):
 
         state, hover = focus
         node["style"] = self.json(state)
+        if self.pin is not None:
+            node["pin"] = self.pin
         if hover is not None:
             over = self.json(hover)
             if over != node["style"]:
@@ -710,7 +723,7 @@ class Builder(object):
         if not isinstance(transform, _rk_ui.Transform):
             return node
         style = style_json(_rk_ui.settled(transform, "idle_").get, "idle_", (PLACE,))
-        if not style and transform._look() == {"is": "transform", "alpha": 1.0, "zoom": [1.0, 1.0]}:
+        if not style and transform._look() == _rk_ui.PLAIN_LOOK:
             return node
         # Where the transform says nothing, the child's own place holds.
         own = {k: v for k, v in node["style"].items() if k in ("xpos", "ypos", "xanchor", "yanchor", "xoffset", "yoffset")}
@@ -768,10 +781,14 @@ class Builder(object):
         return look.put({"kind": kind}, self.focus)
 
     def make_icon(self, name, args, words, block, scope):
-        look = self.look("icon", words, (PLACE, TEXT))
-        file = next((f for f in (locate(d + "%s.png" % args[0]) for d in ("icons/", "")) if f), None)
-        kind = {"is": "image", "file": file} if file else {"is": "icon", "name": str(args[0])}
-        return look.put({"kind": kind}, self.focus)
+        look = self.look("icon", dict(words), (PLACE, TEXT))
+        file = locate("icons/%s.png" % args[0])
+        if file is None:
+            return look.put({"kind": {"is": "icon", "name": str(args[0])}}, self.focus)
+        # The project's own picture of it.
+        size = look.get(self.focus[0], "size")
+        look = self.look("icon", dict(words, xysize=(size, size)), (PLACE,))
+        return look.put({"kind": {"is": "image", "file": file, "fit": "contain"}}, self.focus)
 
     def box(self, kind, name, words, block, scope):
         look = self.look(name, words, (PLACE, WINDOW))
@@ -857,8 +874,17 @@ class Builder(object):
         return node
 
     def make_hotspot(self, name, args, words, block, scope):
-        words["area"] = tuple(args[0])
-        return self.make_button(name, args, words, block, scope)
+        colors = {word: words.pop(word, None) for word in HIGHLIGHT_COLORS}
+        behind = words.pop("highlight_behind", "hidden")
+        if behind not in BEHIND:
+            raise ValueError("There is no highlight_behind %r. It is one of: %s." % (behind, ", ".join(BEHIND)))
+        if not hasattr(args[0], "thing"):
+            words["area"] = tuple(args[0])
+            return self.make_button(name, args, words, block, scope)
+        node = self.make_button(name, args, words, block, scope)
+        node["over"] = {"thing": args[0].thing(), "highlight_behind": behind}
+        node["over"].update((word, _color(color)) for word, color in colors.items() if color is not None)
+        return node
 
     def make_imagemap(self, name, args, words, block, scope):
         ground = words.pop("ground", None) or words.pop("idle", None)
@@ -1121,6 +1147,7 @@ def build(context):
     return json.dumps({"size": size, "screens": screens, "keys": keys, "menu": held(),
                        "fullscreen": bool(context.store.preferences.fullscreen) if context.window else None,
                        "main_menu": bool(context.store.__dict__.get("main_menu")),
+                       "map": context.places.shown is not None and context.menu is None,
                        "volumes": {m: volume(m) for m in sys.modules["_rk_sound"].get_all_mixers()}},
                       allow_nan=False)
 

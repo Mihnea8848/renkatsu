@@ -98,6 +98,34 @@ menu:
         pass
 ```
 
+## `pick`
+
+```text
+pick [name]:
+"Name" [caption "Text"] [mark talk] [highlight always] [area (x, y, width, height)] [if condition]:
+```
+
+Lets the player click on things in the scene or the picture. Each line names one, and the lines under it run when it is picked.
+
+- `name`: A label for the pick, to jump back to it.
+- `caption`: What is written beside it. Without it, a hotspot has its own.
+- `mark`: What a click does: talk, look, exit, use or none.
+- `highlight`: When it is highlighted: always, hover for only under the pointer, or never. Without it, a hotspot has its own, and Project Settings decides for the rest.
+- `area`: Its place in a 2D picture, in pixels.
+- `if`: It can only be picked when this is true.
+
+> A character or a picture goes without quotes, and can be picked only while shown.
+
+```renpy
+actor hana
+label kitchen:
+    pick:
+        hana caption "Talk":
+            "Hello."
+        "Window" area (1200, 200, 300, 420) mark look:
+            "It rains."
+```
+
 ## `if`
 
 ```text
@@ -921,6 +949,353 @@ Changes the time of day of the map.
 
 ```renpy
 map time evening
+```
+
+## `daytime`
+
+```text
+daytime "Time" [over seconds]
+daytime off [over seconds]
+```
+
+Shows a time of day of the project, whatever the clock says, until daytime off. A time of the clock takes the place of the one it is at. One that the clock lacks, such as an eclipse, is put over it and changes only what it sets. The clock itself does not move, a new scene keeps the time, and scenes that keep their look all day do not change.
+
+- `off`: Gives the time back to the clock.
+- `over`: Seconds the change takes. Without it, those of Fade in the project's settings for Times of Day.
+
+```renpy
+label start:
+    daytime "Dusk" over 3.0
+    "The sun goes down in a moment."
+    daytime off
+```
+
+## `weather`
+
+```text
+weather "Name" [over seconds]
+weather off [over seconds]
+```
+
+Shows a weather of the project over the time of day, until weather off or another one. The clock goes on below it, and what the weather leaves alone stays as the time has it. A new scene keeps the weather, and scenes that keep their look all day do not change.
+
+- `off`: Ends the weather.
+- `over`: Seconds the change takes. Without it, those of Fade in the project's settings for Times of Day.
+
+```renpy
+label start:
+    weather "Rain" over 3.0
+    "Rain hammers on the roof."
+    weather off
+```
+
+## `event`
+
+```text
+event "Name" [over seconds]
+event off [over seconds]
+```
+
+Shows an event of the project, such as a blackout, over the time of day and the weather, until event off or another one. What the event leaves alone stays as they have it.
+
+- `off`: Ends the event.
+- `over`: Seconds the change takes. Without it, those of Fade in the project's settings for Times of Day.
+
+```renpy
+label start:
+    event "Blackout" over 0.2
+    "All the lights go out."
+    event off
+```
+
+## `clock hours`
+
+```text
+clock hours number
+```
+
+Makes the clock count hours and minutes, with days of that many hours. The story keeps them in hour and minute. Times that clock slots names begin at their hour. Without names there are three: Day, Evening and Night.
+
+```renpy
+clock hours 24
+label start:
+    clock set 13:30
+    "It is [renkatsu.clock.text]."
+```
+
+## `clock slots`
+
+```text
+clock slots "time" [day, evening or night] [from hour] ...
+clock slots:
+```
+
+Names the times of a day for the clock of the game, in their order. There can be any number of them, with any names. The story keeps the time in daytime, counted from 0, the day in day, counted from 1, and the day's name in weekday.
+
+- `day`: The light of the map at this time. Times with "evening" or "night" in their name have it by themselves, all others that of the day.
+- `evening`: The light of the evening.
+- `night`: The light of the night.
+- `from`: The hour that the time starts at, such as from 6:30. The clock then counts hours and minutes too, and the last time goes on until the first one of the next day.
+
+```renpy
+clock slots:
+    "Dawn" from 5:00 evening
+    "Work" from 8:30
+    "Night" from 21:00
+```
+
+## `clock days`
+
+```text
+clock days "name" ...
+```
+
+Names the days of the week, beginning with day 1. Without it they are Monday to Sunday.
+
+```renpy
+clock days "Fireday" "Waterday" "Restday"
+```
+
+## `clock variables`
+
+```text
+clock variables [time "name"] [day "name"] [weekday "name"] [hour "name"] [minute "name"]
+```
+
+Chooses the variables that the clock keeps the time in, for a game that uses other names.
+
+- `time`: In place of daytime.
+- `day`: In place of day.
+- `weekday`: In place of weekday.
+- `hour`: In place of hour.
+- `minute`: In place of minute.
+
+```renpy
+clock variables time "timebar" day "day_number"
+```
+
+## `clock schedule`
+
+```text
+clock schedule name:
+```
+
+Tells where a character is at which time. The first line that fits counts, and with none the character is nowhere. renkatsu.where and renkatsu.who answer from it, and show puts the character there.
+
+- `any`: In place of a time: at all of them.
+- `to`: Hours in place of a time, such as 8:30 to 17:00 or 22:00 to 6:00. Those that go past midnight belong to the day they began on.
+- `at`: Where the character stands in the scene of that place.
+- `on`: Only on these days of the week.
+- `if`: Only if this is true.
+
+```renpy
+actor hana
+clock slots "Morning" "Evening"
+clock schedule hana:
+    "Morning" "Beach" on "Saturday" "Sunday"
+    "Morning" "Courtyard" at spot("Bench")
+    any "Home"
+```
+
+## `map`
+
+```text
+map "Name" ["picture.png"]
+```
+
+Makes a map that places can be on. map open shows it.
+
+- `picture`: The picture that fills the screen, a file in Story/images. A value in brackets counts when the map opens, so "town_[renkatsu.clock.time].png" has a picture for each time of day. Without one, the places are in rows.
+
+```renpy
+map "town" "town.png"
+```
+
+## `place`
+
+```text
+place "Name" [map "Map"] [at (x, y)] [zoom number] [icon "icon"] [color "#rrggbb"] [jump label] [if condition]
+place "Name" ... [badge "icon" if condition] [refuse character "Text" if condition] [hidden if condition] [locked "Text"]
+```
+
+Makes a place of the game, and puts it on a map. Its options can be in any order.
+
+- `map`: The map it is on. It needs a label to go to.
+- `at`: The position of its middle on the screen, in pixels of 1920 by 1080. Move places, over the viewport while the map shows, sets it by dragging. When no place of a map has one, they show in rows.
+- `zoom`: How large it is next to the others, with its icon and name: 1.5 is half as large again, 0.7 is smaller. Place size in Project Settings changes all of them.
+- `icon`: The name of an icon, such as "school", or a picture file. The screen element icon has their names.
+- `color`: Its colour, as "#3f78c9". Without one, each place gets another.
+- `jump`: The label the story goes to when the player picks the place.
+- `if`: The place is open while this is true. Until then it has a padlock and no name. Right after badge, refuse or hidden, it is only for that.
+- `badge`: A small icon at its corner while the condition is true, an exclamation mark if none is named.
+- `refuse`: A line that is said when the player picks the place while the condition is true. Then the map shows again.
+- `hidden`: The place is not on the map while the condition is true.
+- `locked`: What is written under the place while it is closed, in place of ?????.
+
+```renpy
+define e = Character("Eileen")
+default found_lake = False
+default raining = False
+map "town"
+place "School" map "town" at (520, 230) icon "school" badge jump school
+place "Lake" map "town" at (1750, 490) icon "beach" jump lake if found_lake refuse e "Not in this rain." if raining
+place "Kitchen" jump kitchen
+label start:
+    map open "town"
+label school:
+    "The bell rings."
+label lake:
+    "The water is still."
+label kitchen:
+    "Something smells good."
+```
+
+## `place here`
+
+```text
+place here "Name"
+```
+
+Tells where the player is. The map shows it, and goes back there when it is closed. A place that is picked on a map is told by itself.
+
+```renpy
+place "Kitchen" jump kitchen
+label kitchen:
+    place here "Kitchen"
+    "Something smells good."
+```
+
+## `map open`
+
+```text
+map open "Map" [noclose]
+```
+
+Shows a map and waits until the player picks a place, then goes to its label. Closing the map goes back to the label of the place the player is at. A map that a place leads straight to closes back to the map before it. If the story never told where that is, it goes on with the next line.
+
+- `noclose`: The player has to pick a place.
+
+> The screen place_map shows it. A project can have its own.
+
+```renpy
+map "town"
+place "Park" map "town" icon "park" jump park
+label start:
+    map open "town" noclose
+label park:
+    "The trees are in bloom."
+```
+
+## `hud button`
+
+```text
+hud button "Name" map "Map" [icon "icon"] [key "key"] [badge "icon" if condition] [if condition]
+hud button "Name" call label ...
+hud button "Name" jump label ...
+```
+
+Makes a button that shows at the top of the screen while the player can pick something, beside the time of the clock. Its options can be in any order, and the buttons stand in the order of their lines.
+
+- `map`: Shows a map. Closing it goes back to what the player could pick.
+- `call`: Calls a label, such as one that shows a bag. Its return goes back to what the player could pick.
+- `jump`: Goes to a label.
+- `icon`: The name of an icon, such as "bag", or a picture file. Without one it is the icon with the button's name, if there is one.
+- `key`: A key that does the same, such as "b".
+- `badge`: A small icon at its corner while the condition is true, an exclamation mark if none is named.
+- `if`: The button shows while this is true. Right after badge, it is only for that.
+
+> The screen pick_hud shows them. A project can have its own.
+
+```renpy
+default new_items = False
+map "town"
+place "Park" map "town" icon "park" jump park
+hud button "Map" map "town"
+hud button "Bag" key "b" badge if new_items call open_bag
+label start:
+    pick:
+        "Bench":
+            "It is still wet."
+label open_bag:
+    $ new_items = False
+    "An apple and a key."
+    return
+label park:
+    "The trees are in bloom."
+```
+
+## `hud show`, `hud hide`
+
+```text
+hud hide
+hud show
+```
+
+Hides the time and the buttons that show while the player can pick something, or shows them again.
+
+```renpy
+hud button "Bag" call open_bag
+label start:
+    hud hide
+    "The lights go out."
+    hud show
+label open_bag:
+    "An apple and a key."
+```
+
+## `clock advance`
+
+```text
+clock advance [number]
+clock advance number hours or minutes
+clock advance 1:30
+```
+
+Moves the clock to the next time, that many times on, or by hours and minutes. After the last one comes the next day. The map takes the light of that time, and the label on_clock is called if there is one.
+
+- `number`: How many times to move on, 1 without it.
+- `hours`: Moves on by hours, for a clock that has them.
+- `minutes`: Moves on by minutes.
+
+```renpy
+clock slots "Morning" "Evening"
+label start:
+    clock advance
+    "It is [renkatsu.clock.time]."
+```
+
+## `clock set`
+
+```text
+clock set "time" [day number]
+clock set 13:30 [day number]
+clock set day number
+```
+
+Sets the clock to a time or an hour, to a day, or both.
+
+- `day`: The day, counted from 1.
+
+```renpy
+clock slots "Morning" "Evening"
+label start:
+    clock set "Evening" day 3
+    "Two days later."
+```
+
+## `clock next day`
+
+```text
+clock next day
+```
+
+Moves the clock to the first time of the next day. Past midnight, that is the morning that comes next.
+
+```renpy
+clock slots "Morning" "Evening"
+label start:
+    clock next day
+    "Good morning."
 ```
 
 ## `timeline play`

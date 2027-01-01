@@ -17,6 +17,31 @@ init python:
 define gui.theme = gui.project_theme
 define gui.accent_color = gui.project_accent_color
 
+## How things to click are marked: "round sticker", "speech bubble",
+## "slanted tag" or "comic caption".
+define gui.mark_look = gui.project_mark_look
+
+## When they are highlighted: "always", "hover" for only under the pointer, or
+## "never". The second is for characters.
+define gui.highlight = gui.project_highlight
+define gui.character_highlight = gui.project_character_highlight
+
+## How that looks: "sticker" for a line around them, or "veil" for light over
+## them. What stands in front hides it ("hidden"), makes it "fainter", or
+## leaves it "visible".
+define gui.highlight_look = gui.project_highlight_look
+define gui.highlight_behind = gui.project_highlight_behind
+
+## The colours of the line and of the thin one around it, and what is laid over
+## them under the pointer and before. None for nothing.
+define gui.highlight_color = None if gui.highlight_look == "veil" else "#ffffff"
+define gui.highlight_edge_color = "#17171c"
+define gui.highlight_fill = "#ffffff5c" if gui.highlight_look == "veil" else "#ffffff38"
+define gui.highlight_idle_fill = "#ffffff29" if gui.highlight_look == "veil" else None
+
+## How the places on a map look: "banner", "pill", "sticker" or "outline".
+define gui.place_look = gui.project_place_look
+
 define gui.boxed = gui.theme.startswith("boxed")
 define gui.light = gui.theme.endswith("light")
 define gui.small = renpy.variant("small")
@@ -150,6 +175,34 @@ define gui.choice_spacing = 10 if gui.boxed else 20
 ## Their distance from the right of the screen, and where the last one ends.
 define gui.choice_right = 240 if gui.boxed else 280
 define gui.choice_bottom = 760 if gui.boxed else 564
+
+## Maps #######################################################################
+
+## How large the places on a map's picture are. Without a position, places are
+## tiles in rows.
+define gui.place_zoom = gui.project_place_zoom
+define gui.place_tile_size = (420, 226)
+define gui.place_tile_radius = 8 if gui.boxed else 22
+define gui.place_columns = 3
+
+## The name on a pill, the lines around names, and a place that is closed.
+define gui.place_name_box_color = "#fffbf6" if gui.light else "#17151a"
+define gui.place_name_line_color = "#c9bfb6" if gui.light else "#ffffff"
+define gui.place_dark_color = "#17151a"
+define gui.place_closed_color = "#77747c"
+
+## The time and the buttons ###################################################
+
+## They show while the player picks something. How large they are, whether
+## the time is there, and what is behind them at the top of the screen, or
+## None.
+define gui.hud_zoom = gui.project_hud_zoom * (1.3 if gui.small else 1)
+define gui.hud_clock = gui.project_hud_clock
+define gui.hud_shade = "Renkatsu/shade.webp"
+define gui.hud_time_size = 50
+define gui.hud_day_size = 25
+define gui.hud_button_size = 88
+define gui.hud_text_size = 21
 
 ## How the menus come and go ##################################################
 

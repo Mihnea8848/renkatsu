@@ -25,6 +25,8 @@ pub struct Ui {
     pub menu: bool,
     /// The main menu, or a page over it: the story has not begun.
     pub main_menu: bool,
+    /// The player picks a place on a map.
+    pub map: bool,
     /// How loud the player wants the game.
     pub volumes: Volumes,
     /// Whether the game fills the screen; none where it has no window of
@@ -88,11 +90,62 @@ pub struct Node {
     pub hover: Option<Box<Style>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<Button>,
+    /// It lies over this, in place of where its style puts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub over: Option<Over>,
+    /// The place on a map whose position it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
     /// It shows once the line is there whole, and a click goes on.
     #[serde(skip_serializing_if = "is_false")]
     pub after_text: bool,
+}
+
+/// What a `hotspot` lies over.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Over {
+    pub thing: Thing,
+    /// The colour of its outline under the pointer.
+    #[serde(default)]
+    pub highlight: Option<Color>,
+    /// That of its outline before.
+    #[serde(default)]
+    pub idle_highlight: Option<Color>,
+    /// What is laid over it under the pointer.
+    #[serde(default)]
+    pub highlight_fill: Option<Color>,
+    /// That before.
+    #[serde(default)]
+    pub idle_highlight_fill: Option<Color>,
+    /// The colour of a thin line around the outline.
+    #[serde(default)]
+    pub highlight_edge: Option<Color>,
+    #[serde(default)]
+    pub highlight_behind: Behind,
+}
+
+/// What shows of a highlight where something else stands in front.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    #[default]
+    Hidden,
+    Fainter,
+    Visible,
+}
+
+/// Something the player can point at.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Thing {
+    /// An actor on stage, or a picture shown.
+    Tag(String),
+    /// An object of the 3D scene.
+    Name(String),
+    /// A part of the screen: left, top, width and height.
+    Area([Length; 4]),
 }
 
 /// What a click does. A button with no `action` takes no clicks.
@@ -130,6 +183,12 @@ pub enum Kind {
         file: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<u64>,
+        /// The part of it that shows: left, top, width and height.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crop: Option<[Length; 4]>,
+        /// How it takes the space it gets, where not in its own size.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit: Option<Fit>,
     },
     /// A picture stretched to the space it gets, but for its borders:
     /// left, top, right, bottom.
@@ -141,6 +200,8 @@ pub enum Kind {
     Solid {
         color: Color,
     },
+    /// As large as the space there is.
+    Plate(Box<Plate>),
     /// One of the symbols that come with Renkatsu.
     Icon {
         name: String,
@@ -197,6 +258,57 @@ pub enum Kind {
         alpha: f32,
         zoom: [f32; 2],
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// All of it shows.
+    Contain,
+    /// It leaves no room, and its middle shows.
+    Cover,
+    /// It stretches.
+    Fill,
+}
+
+/// A box with a line around it, dots over it and a tail. Its lengths are
+/// pixels.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Plate {
+    pub color: Color,
+    pub line: f32,
+    pub line_color: Color,
+    pub radius: f32,
+    /// How far its top edge is to the right of its foot.
+    pub slant: f32,
+    pub tail: Option<Tail>,
+    pub dots: Option<Dots>,
+    pub shadow: Option<(f32, f32, Color)>,
+}
+
+/// The point at the foot of a speech bubble.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Tail {
+    /// Where along the box it is.
+    pub at: Length,
+    pub width: f32,
+    pub height: f32,
+    /// How far its tip is to the right.
+    pub lean: f32,
+}
+
+/// Dots that get larger and less clear along a way: none at `from`, all
+/// covered at `to`, both measured from where the way enters the box.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Dots {
+    pub color: Color,
+    /// From one to the next.
+    pub size: f32,
+    /// In degrees: 0 to the right, 90 down.
+    pub angle: f32,
+    pub from: Length,
+    pub to: Length,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -268,7 +380,10 @@ pub struct Style {
     #[serde(skip_serializing_if = "Option::is_none")] pub rounded: Option<[f32; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")] pub border: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")] pub border_color: Option<Color>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub shadow: Option<(f32, f32, Color)>,
+    /// To the side, down, its colour and how soft it is.
+    #[serde(skip_serializing_if = "Option::is_none")] pub shadow: Option<(f32, f32, Color, f32)>,
+    /// How large a button is drawn, about its middle.
+    #[serde(skip_serializing_if = "Option::is_none")] pub zoom: Option<f32>,
     /// Windows of one group are all as large as the largest.
     #[serde(skip_serializing_if = "Option::is_none")] pub size_group: Option<String>,
     // Boxes and grids.
@@ -320,6 +435,18 @@ impl Ui {
     /// Reads what the story's Python wrote.
     pub(crate) fn from_json(json: &str) -> Result<Ui, String> {
         serde_json::from_str(json).map_err(|e| format!("The screens could not be read: {e}"))
+    }
+
+    /// What the hotspots lie over.
+    pub fn things(&self) -> Vec<&Thing> {
+        fn walk<'a>(node: &'a Node, out: &mut Vec<&'a Thing>) {
+            out.extend(node.over.as_ref().map(|o| &o.thing));
+            node.children.iter().for_each(|c| walk(c, out));
+        }
+        let mut out = Vec::new();
+        let nodes = self.screens.iter().flat_map(|s| &s.children);
+        nodes.for_each(|n| walk(n, &mut out));
+        out
     }
 
     /// Every text shown, for a host with no window.

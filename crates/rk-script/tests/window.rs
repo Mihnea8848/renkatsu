@@ -179,6 +179,32 @@ label start:
     );
 }
 
+#[test]
+fn a_menu_keeps_the_line_someone_says_in_it() {
+    let story = "\
+define config.window = 'auto'
+define config.window_hide_transition = Dissolve(0.3)
+define e = Character('Eva')
+label start:
+    pause
+    e \"One.\"
+    menu:
+        e \"Two?\"
+
+        \"Go\":
+            pass
+";
+    assert_eq!(
+        told("menu-said", story, &[]),
+        [
+            "pause",
+            "with 0.2 say+[]",
+            "line say+[Eva|One.]",
+            "menu say+[Eva|Two?] choice[Go]",
+        ]
+    );
+}
+
 const PAGES: &str = "\
 define e = Character('Eva', kind=nvl)
 define config.window = 'hide'

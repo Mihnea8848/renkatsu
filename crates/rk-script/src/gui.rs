@@ -18,8 +18,30 @@ pub const FILES: &[(&str, &str)] = &[
 /// The looks to pick from, the first being the usual one.
 pub const THEMES: &[&str] = &["round dark", "round light", "boxed dark", "boxed light"];
 
+/// How `pick` marks what can be clicked, the first being the usual one.
+pub const MARKS: &[&str] = &["round sticker", "speech bubble", "slanted tag", "comic caption"];
+
+/// When what can be clicked is outlined: things of the scene, and
+/// characters. Each is one of [`crate::pick::HIGHLIGHTS`].
+pub const HIGHLIGHTS: [&str; 2] = ["always", "hover"];
+
+/// How that looks: a line around it, or light over it. The first is the
+/// usual one.
+pub const HIGHLIGHT_LOOKS: &[&str] = &["sticker", "veil"];
+
+/// What shows of it behind other things ([`crate::ui::Behind`]).
+pub const BEHIND: &[&str] = &["hidden", "fainter", "visible"];
+
+/// How the places on a map look, the first being the usual one.
+pub const PLACES: &[&str] = &["banner", "pill", "sticker", "outline"];
+
 /// The accent colour of a new project.
 pub const ACCENT: &str = "#f08d00";
+
+/// The pictures the built-in screens use, by the name they give it.
+pub fn picture(file: &str) -> Option<&'static [u8]> {
+    (file == "Renkatsu/shade.webp").then_some(include_bytes!("gui/shade.webp"))
+}
 
 /// Where [`customise`] puts the files, in a project.
 pub const COPIES: &[&str] = &["Story/gui.rks", "Story/screens.rks"];

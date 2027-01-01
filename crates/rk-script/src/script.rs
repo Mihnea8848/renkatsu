@@ -8,7 +8,7 @@
 //! label defined twice is an error, as in Ren'Py (renpy/script.py); so is
 //! a say line `id` used twice.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use crate::ast::{Ast, Loc, NodeId, NodeKind};
@@ -307,7 +307,7 @@ impl Script {
     }
 
     /// The source of a file.
-    fn source(&self, file: &str) -> &str {
+    pub(crate) fn source(&self, file: &str) -> &str {
         let at = self.files.binary_search_by(|f| (*f.name).cmp(file));
         at.map_or("", |i| &self.files[i].source)
     }
@@ -330,6 +330,23 @@ impl Script {
             Some((at, _)) => Span::new(start + first + at, start + first + at + word.len()),
             None => Span::new(start + indent, loc.span.end as usize),
         }
+    }
+
+    /// The times and the days of the clock, as far as they are written in
+    /// quotes.
+    pub fn clock_names(&self) -> (BTreeSet<String>, BTreeSet<String>) {
+        let names = crate::clock::Names::read(&self.ast);
+        (names.times.unwrap_or_default(), names.days.unwrap_or_default())
+    }
+
+    /// The places and the maps, in the same way.
+    pub fn place_names(&self) -> (BTreeSet<String>, BTreeSet<String>) {
+        let names = crate::place::Names::read(&self.ast);
+        (names.places(), names.maps())
+    }
+
+    pub fn clock(&self) -> crate::Clock {
+        crate::Clock::read(&self.ast)
     }
 
     /// The names that a file with errors makes, read or not, so that one
@@ -358,6 +375,22 @@ impl Script {
         let mut out = Vec::new();
         for node in &self.ast.nodes {
             let mut create = None;
+            // The label it goes to, if it is not in the script.
+            let target = match &node.kind {
+                NodeKind::Jump {
+                    target,
+                    expression: None,
+                    ..
+                }
+                | NodeKind::Call {
+                    target,
+                    expression: None,
+                    ..
+                } => Some(target.as_str()),
+                NodeKind::User(u) => crate::place::label(u).map(|(_, label)| label),
+                _ => None,
+            };
+            let target = target.filter(|t| !self.has_label(t) && !unread.contains(t));
             let missing = match &node.kind {
                 NodeKind::User(u) => lint::check(u, &actors, &media),
                 NodeKind::Show { imspec, atl } => {
@@ -365,6 +398,7 @@ impl Script {
                     found.extend(atl.iter().flat_map(|a| media.check_atl(a)));
                     found
                 }
+                NodeKind::Pick { items } => media.check_pick(items),
                 NodeKind::Hide { imspec } => media.check_hide(imspec).into_iter().collect(),
                 NodeKind::Image { expr, atl, .. } => {
                     let mut found: Vec<Missing> = expr.iter().filter_map(|e| media.check_file(e)).collect();
@@ -390,37 +424,39 @@ impl Script {
                     }
                     missing.into_iter().collect()
                 }
-                NodeKind::Jump {
-                    target,
-                    expression: None,
-                    ..
-                }
-                | NodeKind::Call {
-                    target,
-                    expression: None,
-                    ..
-                } if !self.has_label(target) && !unread.contains(&target.as_str()) => {
-                    create = Some(self.add_label(&node.loc.file, target));
-                    vec![Missing {
-                        message: format!("No label is named '{target}'."),
-                        name: target.clone(),
-                        span: None,
-                        near: closest(target, self.label_names()).map(str::to_owned),
-                    }]
-                }
+                NodeKind::Jump { .. } | NodeKind::Call { .. } if target.is_some() => Vec::new(),
                 _ => continue,
             };
-            let jumps = matches!(node.kind, NodeKind::Jump { .. } | NodeKind::Call { .. });
+            let missing = missing.into_iter().map(|m| (m, false));
+            let no_label = target.map(|target| Missing {
+                message: format!("No label is named '{target}'."),
+                name: target.to_owned(),
+                // A place often has the name of its label.
+                span: match &node.kind {
+                    NodeKind::User(u) => crate::place::label(u).map(|(word, _)| {
+                        let end = self.place(&node.loc, &format!("{word} {target}")).end;
+                        Span::new(end as usize - target.len(), end as usize)
+                    }),
+                    _ => None,
+                },
+                near: closest(target, self.label_names()).map(str::to_owned),
+            });
             let pictures = matches!(
                 node.kind,
                 NodeKind::Show { .. } | NodeKind::Hide { .. } | NodeKind::Scene { .. }
             );
-            for m in missing {
+            for (m, jumps) in missing.chain(no_label.map(|m| (m, true))) {
+                if jumps {
+                    create = Some(self.add_label(&node.loc.file, &m.name));
+                }
                 if pictures && unread_pictures.contains(&m.name.as_str()) {
                     continue;
                 }
                 let span = m.span.unwrap_or_else(|| self.place(&node.loc, &m.name));
-                let mut d = Diagnostic::new(node.loc.file.clone(), node.loc.line, span, m.message);
+                // It may be further down than where the statement starts.
+                let before = self.source(&node.loc.file).get(..span.start as usize);
+                let line = before.map_or(node.loc.line, |b| b.matches('\n').count() as u32 + 1);
+                let mut d = Diagnostic::new(node.loc.file.clone(), line, span, m.message);
                 d.warning = true;
                 if let Some(near) = m.near {
                     d.message += &format!(" Did you mean '{near}'?");

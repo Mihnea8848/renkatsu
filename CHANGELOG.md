@@ -28,7 +28,7 @@ A project that opens shows its own picture over the whole window, with what load
 
 ### Create a New Project
 
-A new project asks what it should start with, in a window of its own: a ready scene, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.
+A new project asks what it should start with, in a window of its own: a ready scene, a visual novel, only the lights, or nothing at all, each with its picture. The ready scene is a shrine at dusk with two characters, four cameras and a short story whose script explains itself in comments; until its package is installed it is Renkatsu-Chan on a rooftop at sunset. It needs Koikatsu or Starter Content. Own templates are in a menu beside the question, and packages can bring templates too.
 
 A project can have a cover next to its icon, from a PNG, JPEG or WebP picture. The home page and the list of projects show it, and Project Settings has a page for the name, the icon and the cover.
 
@@ -210,6 +210,42 @@ The text box now stays in sight while people talk, and eases away for a new scen
 
 The editor offers a project's pictures and sounds wherever a script names one, the places a picture can stand, and the words that move it, each with its explanation. Pictures show in the help box with their size. It marks a picture, a picture file, a sound or a sound channel that the project does not have, in lists too, and gives the name that was likely meant as a fix.
 
+### Things to click in a story
+
+`pick` lets the player click on characters, on hotspots of the scene and on pictures or parts of them, and goes on with the lines of what was chosen. Each has a mark with an icon and a caption, and is highlighted in its own shape, lighter under the pointer: a character, a door, or the furniture that is mostly in a hotspot's box. Project Settings has two looks for that, a white line around it (Sticker) or light over it (Veil), what shows of it behind other things, and when objects and characters are highlighted, always, only under the pointer or never, and a hotspot in Properties and a line of the script can have their own; the arrow keys and Enter work too. Project Settings, User Interface has four looks for the marks: round stickers, speech bubbles, slanted tags and comic captions. A character's mark has the colour of the name, a hotspot can have a colour of its own in Properties, and everything else follows the accent. `Plate` is a new background for screens, with dots, a slant, a tail, a line and a shadow. The play controls of the scene and of the game are centred in the top bar as one row.
+
+### A clock for the game
+
+`clock slots` gives a game its times of day, and `clock advance`, `clock set` and `clock next day` move it through them and through the days of the week. There can be any number of times with any names, and with a start such as `from 8:30` the clock counts hours and minutes too, in days of any length. The map takes the light of the day, the evening or the night by itself, also for each scene that opens. A label `on_clock` and `config.clock_callbacks` are told of every change. `clock schedule` tells where a character is at which time, hours and day, `show` puts the character at that spot, and `renkatsu.where`, `renkatsu.who` and `renkatsu.locate` ask and change it from Python. Saves and going back keep the time, and older games keep their own variable names with `clock variables`. The script editor suggests, explains and checks all of it.
+
+### A map with places
+
+A game can have a map: `map` names it with its picture, `place` puts a place on it, and `map open` lets the player pick where to go. A place has an icon, a colour and a size, can be closed or hidden until something happened, can have a badge, and can refuse with a line. The map marks where the player is and shows the characters that the clock's schedule has there. Without positions the places are in rows. While a map shows in the viewport, Move places lets each be dragged to its spot on the picture and writes the position into the script, with undo. Project Settings, User Interface has four looks for the places, their size and now its settings in groups; a screen `place_map` replaces the look with a project's own, whose places can be moved too. There are 40 new icons from Game-icons.net for places and events. `docs/places.md` is the guide.
+
+### The clock and buttons on the game's screen
+
+While the player can pick something, a game with a clock shows the time and the day at the top left. `hud button` puts a button at the top right that opens a map, runs a label and comes back, or goes to a label. A button has an icon or a picture, can have a key and a badge, and can be there only while something is true. `hud hide` and `hud show` take everything off the screen and put it back. Project Settings, User Interface, Clock and buttons has a switch for the clock and a size, and a screen `pick_hud` replaces the look with a project's own. `docs/clock-and-buttons.md` is the guide.
+
+### A visual novel to start from
+
+The Visual novel template is a small game to look into and change: three places, a clock with three times of day, a map, a bag, choices, and a character who goes from place to place through the day. New projects can start with it, and File, Add template adds it to a project that has no story. Its script explains itself in comments. It plays without Koikatsu too, on empty ground.
+
+### Times of day
+
+A scene can look and sound different at each time of the game's clock. A menu in the bar over the viewport shows the scene at one of them, two more show it with a weather and an event over the time, and what is then changed in Properties, the light and sun of the map, the colour filter, bloom, fog, the other effects and the lights, is kept for that time, in the open scene or in all scenes. A mark before a field shows that the time changes it, and a click on the mark opens a list of the times with a field for each. The Times of Day panel beside the Timeline has the times, weathers and events in a tree, the day as a bar, and every value of the chosen one, also of several times at once. Project Settings, Times of Day has the names and colours of the times, weathers and events, the hours of the times, all they change, a background sound for each, and Fade, the seconds light and sound take from one time to the next in a game. A new name or hour is written to the scripts too. `daytime "Dusk" over 3.0` shows a time whatever the clock says, also one that the clock does not have, until `daytime off`. `weather "Rain"` and `event "Blackout"` put a weather and an event over the time in the same way, and each can have other values at some of the times. `light` with `over` now takes its time as well. `docs/times-of-day.md` is the guide.
+
+### The bar over the viewport
+
+The bar over the viewport shows where the work is, as a path: the scene, its time of day and the selected object. The scene and the time open menus. The settings used most for what is selected are at its right end, such as the map, its light and its walls.
+
+### Boxes that explain
+
+Resting the pointer on the bar, the marks in Properties, the settings of the map and every setting in Project Settings and Editor Preferences explains it, with its default and range where it has them. Files and scripts named there are links that open them. Hover help in Editor Preferences switches the boxes off.
+
+### Maps load faster and take less memory
+
+The textures of a map stay compressed on the graphics card, as the game stores them, and use the game's own smaller sizes for what is far away. The Courtyard's take 76 MB in place of about 460, and it changes between day, evening and night without the stop of about a second. Trees and grass in the distance look slightly different for it, as the running game shows them.
+
 ### More kinds of sound file
 
 Besides WAV and Ogg Vorbis, a project's sounds can be Opus, MP3, MP2 and FLAC files, in stories and on a scene's Timeline.
@@ -220,7 +256,7 @@ A story can import Python files of the project: `Scripts/bag.py` with `import ba
 
 ### A guide to making games
 
-`docs/README.md` lists the guides. New are a coding guide in ten chapters, from the story language, the scene, pictures and sound to Python files, statements of a project's own, screens, testing and coming from Ren'Py, and a reference of every statement, text tag, screen part, action and function, which holds the texts the script editor shows. `examples/errands` is a small project that uses most of it.
+`docs/README.md` lists the guides. New are a coding guide in ten chapters, from the story language, the scene, pictures and sound to Python files, statements of a project's own, screens, testing and coming from Ren'Py, and a reference of every statement, text tag, screen part, action and function, which holds the texts the script editor shows.
 
 ### Lines that go on
 
@@ -305,6 +341,14 @@ Some cards take a strip of a skirt away by scaling its bones to nothing. Those s
 ### Skirts fall back into place when a character is moved
 
 A character dragged, turned or moved in grid steps while physics runs no longer leaves an improved skirt bunched up at the waist or caught on a hand. The cloth feels a move as far as a person could make it and goes along with the rest, and cloth that lies on the floor or on furniture goes with its wearer. The same goes for an animation that starts from another pose: the body takes the skirt into it in place of jumping through it. Walking, running and slow moves look as before.
+
+### Less memory
+
+Opening one scene after another no longer takes more memory each time. A scene with a map and two dressed characters now needs about 3 GB in place of 5 to 6 GB, and stays there.
+
+### Larger settings windows
+
+Project Settings and Editor Preferences, which was called Preferences, are larger and have a search, which finds a setting on any page.
 
 ### In-Editor Simulation
 

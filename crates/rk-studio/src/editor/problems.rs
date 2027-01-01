@@ -26,6 +26,9 @@ pub struct Checked {
     pub given: Vec<Given>,
     /// Every place a name is at.
     pub names: Names,
+    pub clock: rk_script::Clock,
+    /// Where the places on maps are ([`Script::positions`]).
+    pub positions: BTreeMap<String, Option<rk_script::Position>>,
     /// What the project holds.
     pub holds: ProjectNames,
     /// The statements the scripts know, the project's own among them.
@@ -81,7 +84,9 @@ impl Checked {
             .map(|(rel, text)| (rel.clone(), text.clone()))
             .collect();
         let mut problems: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
-        let holds = crate::story::project_names(project);
+        let mut holds = crate::story::project_names(project);
+        (holds.times, holds.days) = script.clock_names();
+        (holds.places, holds.maps) = script.place_names();
         let found = script.diagnostics.iter().cloned();
         let (known, new) = python.known(&script, &files);
         for d in found.chain(script.lint_project(&holds)) {
@@ -104,6 +109,8 @@ impl Checked {
             list.sort_by_key(|d| (d.line, d.span.start));
         }
         let mut checked = Checked {
+            clock: script.clock(),
+            positions: script.positions(),
             unsure: script.unsure_labels(),
             ask: Ask::new(project, &script, &texts, &saved).filter(|_| trusted(&project.root)),
             own: Vec::new(),

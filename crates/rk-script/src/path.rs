@@ -42,7 +42,10 @@ impl Script {
         if let Some(after) = after.filter(|_| text.ends_with(':')) {
             let opens = |id: &NodeId| {
                 let node = self.ast.get(*id);
-                let branches = matches!(node.kind, NodeKind::Menu { .. } | NodeKind::If { .. });
+                let branches = matches!(
+                    node.kind,
+                    NodeKind::Menu { .. } | NodeKind::Pick { .. } | NodeKind::If { .. }
+                );
                 let blocks = self.ast.child_blocks(*id);
                 branches && node.loc.line < line && blocks.iter().any(|b| b.first() == Some(&after))
             };
@@ -120,6 +123,10 @@ impl Script {
                 }
                 out
             }
+            NodeKind::Pick { .. } => {
+                let buttons = crate::hud::leads(&self.ast).into_iter().filter_map(|l| self.label(l));
+                first(self.ast.child_blocks(id)).into_iter().chain(buttons).collect()
+            }
             NodeKind::If { entries } => {
                 let mut out = first(self.ast.child_blocks(id));
                 if entries.iter().all(|(condition, _)| condition.is_some()) {
@@ -132,6 +139,10 @@ impl Script {
                 let mut out: Vec<NodeId> = node.next.into_iter().collect();
                 out.extend(first(self.ast.child_blocks(id)));
                 out
+            }
+            NodeKind::User(u) if u.name == ["map", "open"] => {
+                let labels = crate::place::leads(&self.ast, u).into_iter();
+                labels.filter_map(|l| self.label(l)).chain(node.next).collect()
             }
             NodeKind::While { .. } => {
                 let mut out = first(self.ast.child_blocks(id));

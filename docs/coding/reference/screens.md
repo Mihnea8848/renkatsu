@@ -91,7 +91,7 @@ A box with a background around what is under it.
 - `rounded`: How round the corners are, in pixels.
 - `border`: How thick the line along the edge is.
 - `border_color`: The colour of that line.
-- `shadow`: Its distance to the side and down, and its colour.
+- `shadow`: Its distance to the side and down, its colour, and how soft it is, in pixels.
 
 ```renpy
 screen a():
@@ -319,7 +319,13 @@ A picture with parts to click.
 
 - `ground`: The picture.
 - `hover`: The picture whose part shows under the pointer.
-- `hotspot`: A part to click: its place, its size and an action.
+- `hotspot`: A part to click: its place, its size and an action. In a pick screen, `hotspot i` lies over the thing i stands for, and what is in it is placed from there.
+- `highlight`: The colour of the line around that thing while the pointer is on it.
+- `idle_highlight`: That of the line before.
+- `highlight_fill`: The colour laid over the thing under the pointer.
+- `idle_highlight_fill`: That before.
+- `highlight_edge`: The colour of a thin line around the other.
+- `highlight_behind`: What shows of it where something else stands in front: "hidden" for nothing, "fainter" or "visible".
 
 ### `use`
 
@@ -462,7 +468,7 @@ Parts for dragging, for areas under the pointer, and for things that open beside
 icon "name"
 ```
 
-One of the built-in symbols.
+One of the built-in symbols. With -fill after its name it is filled, as "heart-fill". The icons for places are home, school, shop, park, forest, mountains, beach, pool, gym, library, cafe, food, bed, bath, infirmary, church, train, bus, city, shrine. The others from the same set are quest, ask, done, talk, love, present, round-star, fight, sleep, wait, map, bag, quests, smartphone, diary, money, people, photos, keys, padlock. A game that shows those names their makers, as renkatsu.credits does. A picture in Story/images/icons takes the place of the icon with its name.
 
 - `size`: In pixels.
 - `color`: As "#ffffff".
@@ -636,6 +642,14 @@ border number
 ```
 
 A line along the edge, its colour, and a shadow. These are Renkatsu's own.
+
+### `hover_zoom`
+
+```text
+hover_zoom 1.1
+```
+
+How large a button gets under the pointer. This is Renkatsu's own.
 
 ### `spacing`
 

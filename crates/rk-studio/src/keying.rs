@@ -79,7 +79,7 @@ pub fn keyed(st: &State, id: ObjectId, bone: &str) -> bool {
 pub fn shown(st: &State, id: ObjectId, bone: &str) -> BoneEdit {
     // An object's value shows as its keys drive it.
     if let Some(prop) = crate::scene_keys::Prop::of_key(bone) {
-        return st.doc.scene().get(id).map(|o| prop.get(o)).unwrap_or_default();
+        return st.doc.shown(id).map(|o| prop.get(&o)).unwrap_or_default();
     }
     if let Some(edit) = track(st, id)
         .and_then(|t| t.keys.get(bone))
@@ -385,6 +385,24 @@ mod tests {
             rot: Quat::from_rotation_y(degrees.to_radians()),
             ..BoneEdit::default()
         }
+    }
+
+    #[test]
+    fn the_first_key_of_a_light_has_what_shows_at_the_time() {
+        use crate::scene_keys::Prop;
+        let mut st = State::new(Project::none(), Scene::new());
+        let light = st.doc.scene().key_light().unwrap().id;
+        let dusk = toml::from_str(&format!("[lights.{}]\nintensity = 0.25", light.0)).unwrap();
+        st.doc.daytimes_mut().insert("Dusk".to_owned(), dusk);
+        st.doc.times.chosen = Some("Dusk".to_owned());
+        let before = st.doc.shown(light).unwrap();
+        toggle_prop(&mut st, light, Prop::Intensity);
+        st.doc.drive(0.0);
+        assert_eq!(st.doc.shown(light).unwrap(), before);
+        assert_eq!(
+            Prop::Intensity.get(&before),
+            Prop::Intensity.get(st.doc.scene().get(light).unwrap())
+        );
     }
 
     #[test]

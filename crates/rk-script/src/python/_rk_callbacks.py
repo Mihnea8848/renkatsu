@@ -14,7 +14,7 @@ LISTS = (
     "start_callbacks", "after_load_callbacks", "before_load_callbacks", "save_callbacks", "save_json_callbacks",
     "after_default_callbacks", "quit_callbacks", "at_exit_callbacks", "label_callbacks", "scene_callbacks",
     "statement_callbacks", "python_callbacks", "start_interact_callbacks", "interact_callbacks",
-    "all_character_callbacks", "history_callbacks", "nointeract_callbacks",
+    "all_character_callbacks", "history_callbacks", "nointeract_callbacks", "clock_callbacks",
 )
 ONES = (
     "label_callback", "character_callback", "say_arguments_callback", "menu_arguments_callback",

@@ -447,7 +447,7 @@ def begin(context):
     context.returned = False
 
 
-def _allowed(context, always):
+def allowed(context, always=False):
     return not context.skipping and bool(always or context.store.preferences.transitions)
 
 
@@ -461,7 +461,7 @@ def transition(trans, layer=None, always=False, force=False, priority=0):
     context = _context()
     if context.passing:
         return
-    if trans and not _allowed(context, always):
+    if trans and not allowed(context, always):
         trans = None
     known = context.transitions.get(layer)
     if known is not None and priority < known[1]:
@@ -540,7 +540,7 @@ def with_statement(trans, always=False, paired=None, clear=True):
         raise Exception("With statements may not run while in init phase.")
     if context.passing:
         return False
-    if trans and not _allowed(context, always):
+    if trans and not allowed(context, always):
         trans = None
     if isinstance(trans, dict):
         for name, one in trans.items():
@@ -552,7 +552,7 @@ def with_statement(trans, always=False, paired=None, clear=True):
     callback = getattr(context.store.config, "with_callback", None)
     if callback is not None:
         trans = callback(trans, paired)
-    if context.returned or not _allowed(context, True):
+    if context.returned or not allowed(context, True):
         return False
     if not trans:
         _mark(context)

@@ -8,7 +8,9 @@
 //! texts by themselves, so scripts with errors work too.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
+use crate::clock;
 use crate::help;
 use crate::highlight::{rows, Reads, Row, Token, ABOUT, CONTROL, PYTHON};
 use crate::modules::{self, absolute, imports, known, Import, Imported, Module, Modules, Place};
@@ -35,6 +37,11 @@ pub enum Space {
     /// The project's Python files by the names they are imported by, and
     /// with a dot after that what they give.
     Module,
+    /// The times of day of the clock.
+    Time,
+    Place,
+    /// The maps that places are on.
+    Map,
 }
 
 /// What a name refers to. Two words with the same key are the same thing.
@@ -56,6 +63,18 @@ impl Key {
         Key::of(Space::Label, name)
     }
 
+    pub fn time(name: &str) -> Key {
+        Key::of(Space::Time, name)
+    }
+
+    pub fn place(name: &str) -> Key {
+        Key::of(Space::Place, name)
+    }
+
+    pub fn map(name: &str) -> Key {
+        Key::of(Space::Map, name)
+    }
+
     pub(crate) fn module(name: &str) -> Key {
         Key::of(Space::Module, name)
     }
@@ -65,6 +84,15 @@ impl Key {
             space,
             name: name.to_owned(),
             scope: None,
+        }
+    }
+
+    /// The name without what is before its last dot.
+    pub fn own(&self) -> &str {
+        match self.space {
+            // These may have dots of their own.
+            Space::Scene | Space::Time | Space::Place | Space::Map => &self.name,
+            _ => self.name.rsplit('.').next().unwrap_or_default(),
         }
     }
 }
@@ -135,6 +163,10 @@ enum Block {
     Actor(String),
     /// How a transform or a picture moves.
     Moves,
+    /// The times under `clock slots:`.
+    Times,
+    /// Where someone is under `clock schedule`, each line after its time.
+    Schedule,
     /// Words that are no names.
     Other,
 }
@@ -614,6 +646,17 @@ impl Reader<'_> {
         }
     }
 
+    /// The name of a time, a place or a map in quotes. `"13:30"` is an hour.
+    fn quoted(&mut self, space: Space, span: Span) {
+        let name = Span::new(span.start as usize + 1, (span.end as usize).max(2) - 1);
+        let text = self.source.get(name.start as usize..name.end as usize);
+        let hour = |t: &str| space == Space::Time && clock::minutes(t).is_some();
+        let plain = |t: &&str| !t.is_empty() && !t.contains(['\\', '\n']) && !hour(t);
+        if let Some(text) = text.filter(plain) {
+            self.put(space, name, text, None);
+        }
+    }
+
     fn attribute(&mut self, span: Span, tag: String) {
         let text = &self.source[span.start as usize..span.end as usize];
         let name = text.trim_start_matches('-');
@@ -716,7 +759,7 @@ fn line(
                     "if" | "elif" | "else" | "for" | "while" | "showif" | "default" | "python"
                 )
         }
-        Reads::Story(_) => {
+        Reads::Story(_) | Reads::Pick | Reads::Clock => {
             matches!(
                 statement.as_str(),
                 "$" | "define" | "default" | "if" | "elif" | "while" | "return"
@@ -878,7 +921,7 @@ fn line(
             Some(Token::Speaker) => {
                 if word.starts_with(['"', '\'', '`']) {
                     speaker = String::from("\0");
-                } else if ABOUT.contains(&statement.as_str()) {
+                } else if ABOUT.contains(&statement.as_str()) || row.reads == Reads::Pick {
                     if statement == "actor" || actor.is_some() {
                         r.role = Role::Gives;
                     }
@@ -903,6 +946,29 @@ fn line(
             let lead = source[..span.start as usize].trim_end_matches(is_word_char);
             let prefix = &source[lead.len()..span.start as usize];
             formatted = prefix.len() <= 2 && prefix.contains(['f', 'F']);
+            let start = &source[row.start..span.start as usize];
+            let first = start.split_whitespace().eq(statement.split(' '));
+            let quoted = match (&block, statement.as_str()) {
+                (Some(Block::Times), _) | (_, "clock slots") if frames.is_empty() => Some((Space::Time, Role::Gives)),
+                (Some(Block::Schedule), _) if start.is_empty() => Some((Space::Time, Role::Uses)),
+                (_, "clock set" | "daytime" | "weather" | "event") if first => Some((Space::Time, Role::Uses)),
+                (_, "place") if first => Some((Space::Place, Role::Gives)),
+                (_, "place here") if first => Some((Space::Place, Role::Uses)),
+                (_, "map") if first => Some((Space::Map, Role::Gives)),
+                (_, "map open") if first => Some((Space::Map, Role::Uses)),
+                (_, "place" | "hud button") if frames.is_empty() && before == "map" => Some((Space::Map, Role::Uses)),
+                _ => taken(frames.last())
+                    .or_else(|| compared(start, &source[at..end]))
+                    .map(|space| (space, Role::Uses)),
+            };
+            if let Some((space, role)) = quoted {
+                r.role = role;
+                r.quoted(space, span);
+                r.role = Role::Uses;
+                chain.clear();
+                before = "";
+                continue;
+            }
             string(r, span, frames.last_mut(), before, &defined);
             chain.clear();
             before = "";
@@ -969,7 +1035,7 @@ fn line(
             if last == "from" && statement.starts_with("call") {
                 continue;
             }
-            if statement == "menu" && words == count + 1 {
+            if matches!(statement.as_str(), "menu" | "pick") && words == count + 1 {
                 r.role = Role::Gives;
                 r.put(Space::Label, span, word, None);
                 continue;
@@ -1029,11 +1095,67 @@ fn line(
         }
     }
     r.role = Role::Uses;
-    match statement.as_str() {
+    match named {
         "actor" => Some(Block::Actor(speaker)),
         "transform" | "image" => Some(Block::Moves),
+        "clock slots" => Some(Block::Times),
+        "clock schedule" => Some(Block::Schedule),
         _ => None,
     }
+}
+
+/// Why something that has a name in quotes can not have this one, if so.
+pub(crate) fn wrong_name(what: &str, name: &str) -> Option<String> {
+    if name.trim().is_empty() {
+        Some(format!("{what} needs a name"))
+    } else if name.contains(['"', '\\', '[', '{', '\n']) {
+        Some("The name can not have quotes, brackets or backslashes".to_owned())
+    } else {
+        None
+    }
+}
+
+/// What the argument being read names: a time of day, a place or a map.
+fn taken(frame: Option<&Frame>) -> Option<Space> {
+    let f = frame?;
+    let (space, parameter, place) = match f.callee.as_str() {
+        "renkatsu.clock.set" | "renkatsu.daytime" | "renkatsu.weather" | "renkatsu.event" => (Space::Time, "time", 0),
+        "renkatsu.where" | "renkatsu.who" => (Space::Time, "time", 1),
+        "renkatsu.place_here" => (Space::Place, "name", 0),
+        "renkatsu.map_open" => (Space::Map, "name", 0),
+        _ => return None,
+    };
+    (f.parameter == parameter || f.parameter.is_empty() && f.commas == place).then_some(space)
+}
+
+/// What a text is compared with, by what is before it and after it:
+/// `renkatsu.clock.time == "Dusk"`, `renkatsu.here() in ("Lake", "Park")`.
+fn compared(before: &str, after: &str) -> Option<Space> {
+    const VALUES: [(&str, Space); 2] = [("renkatsu.clock.time", Space::Time), ("renkatsu.here()", Space::Place)];
+    let found = VALUES.iter().find(|(value, _)| compared_with(value, before, after));
+    found.map(|(_, space)| *space)
+}
+
+fn compared_with(value: &str, before: &str, after: &str) -> bool {
+    let ends = |text: &str| {
+        let before = text.trim_end().strip_suffix(value);
+        before.is_some_and(|b| !b.ends_with(|c| is_word_char(c) || c == '.'))
+    };
+    let equals = |text: &str| ["==", "!="].iter().any(|op| text.strip_suffix(op).is_some_and(ends));
+    let one_of = |text: &str| {
+        let Some(open) = text
+            .rfind(['(', '[', '{'])
+            .filter(|i| !text[*i..].contains([')', ']', '}']))
+        else {
+            return false;
+        };
+        let list = text[..open].trim_end().strip_suffix(" in").map(str::trim_end);
+        list.is_some_and(|l| ends(l.strip_suffix(" not").unwrap_or(l)))
+    };
+    let after = after.trim_start();
+    let first = ["==", "!="].iter().find_map(|op| after.strip_prefix(op));
+    let first = first.and_then(|rest| rest.trim_start().strip_prefix(value));
+    equals(before.trim_end()) || one_of(before) || first.is_some_and(|rest| !rest.starts_with(is_word_char))
 }
 
 /// A text in quotes that is a name, as in `Jump("gate")`.
@@ -1340,6 +1462,15 @@ impl Names {
         })
     }
 
+    /// Where `text`, that of a file, has a name as it is written. One that
+    /// Python imports under another name is not among them.
+    pub fn places(&self, key: &Key, file: &str, text: &str) -> Vec<Range<usize>> {
+        let uses = self.uses(key).filter(|u| u.0 == file);
+        uses.map(|(_, s)| s.start as usize..s.end as usize)
+            .filter(|s| text.get(s.clone()) == Some(key.own()))
+            .collect()
+    }
+
     /// Where a name is given: the place that says what it is, or else the
     /// first that sets it.
     pub fn given(&self, key: &Key) -> Option<(&str, Span)> {
@@ -1361,7 +1492,7 @@ impl Names {
 
     /// Why a name cannot be given another, if so.
     pub fn refuses(&self, key: &Key, new: &str, registry: &Registry) -> Option<String> {
-        let own = key.name.rsplit('.').next().unwrap_or_default();
+        let own = key.own();
         if key.space == Space::Scene {
             return Some("A scene has the name of its file".to_owned());
         }
@@ -1377,7 +1508,8 @@ impl Names {
         if class {
             return Some(format!("'{own}' belongs to a class, and its uses cannot all be found"));
         }
-        if self.given(key).is_none() {
+        // A time without hours is only used in scripts.
+        if key.space != Space::Time && self.given(key).is_none() {
             return Some(format!("No script defines '{own}'"));
         }
         let mut prefixes = self.prefixes.iter();
@@ -1387,6 +1519,20 @@ impl Names {
         }
         if new == own {
             return None;
+        }
+        if key.space == Space::Time {
+            let taken = self.files.values().flatten().any(|n| {
+                n.key.space == Space::Time && n.role == Role::Gives && n.key.name.to_lowercase() == new.to_lowercase()
+            });
+            let other = new.to_lowercase() != own.to_lowercase();
+            return clock::wrong_name(new)
+                .or_else(|| (taken && other).then(|| format!("The clock already has '{new}'")));
+        }
+        if matches!(key.space, Space::Place | Space::Map) {
+            let gives = |n: &Name| n.role == Role::Gives && n.key.space == key.space && n.key.name == new;
+            let taken = self.files.values().flatten().any(gives);
+            let what = if key.space == Space::Place { "A place" } else { "A map" };
+            return wrong_name(what, new).or_else(|| taken.then(|| format!("The project already has '{new}'")));
         }
         if !is_name(new) {
             return Some("A name has letters, digits and _, and does not start with a digit".to_owned());
@@ -1423,6 +1569,22 @@ impl Names {
     }
 }
 
+/// A text with another name at `places`.
+pub fn replaced(text: &str, places: &[Range<usize>], new: &str) -> String {
+    let mut out = String::new();
+    let mut done = 0;
+    for place in places {
+        out += &text[done..place.start];
+        if out.ends_with('\'') {
+            out += &new.replace('\'', "\\'");
+        } else {
+            out += new;
+        }
+        done = place.end;
+    }
+    out + &text[done..]
+}
+
 fn in_order(names: &[Name], at: usize) -> Option<&Name> {
     // The end of a word is the word too, where nothing else begins.
     let on = |n: &&Name| n.span.start as usize <= at && at < n.span.end as usize;
@@ -1453,6 +1615,9 @@ label .inside:
     call screen shop(points)
     play music gate fadein points
     return points
+    pick:
+        rin caption "[points]" if late:
+            pass
 "##;
     const B: &str = r##"actor rin:
     card "Characters/Rin.png"
@@ -1519,7 +1684,7 @@ label end:
         // A function's own name is not the story's.
         assert_eq!(
             places("default points", "points"),
-            "a2 a5 a8 a10 a10 a12 a15 a17 a18 a19 b7 b11 b12 b13 b13 b19 b22 b23 b28"
+            "a2 a5 a8 a10 a10 a12 a15 a17 a18 a19 a21 b7 b11 b12 b13 b13 b19 b22 b23 b28"
         );
         assert_eq!(places("        points = n", "points"), "b8 b9");
         assert_eq!(places("def twice", "gate"), "b7 b9");
@@ -1529,7 +1694,7 @@ label end:
         assert_eq!(places("points = late", "late"), "b12");
         assert_eq!(places("global points", "points"), places("default points", "points"));
         assert_eq!(places("        late = 1", "late"), "b15");
-        assert_eq!(places("            late\n", "late"), "a12 b18 b24");
+        assert_eq!(places("            late\n", "late"), "a12 a21 b18 b24");
         // A screen's own.
         assert_eq!(places("default late", "late"), "b21 b23 b24");
         assert_eq!(places("screen shop(gate", "n="), "b20 b23 b24");
@@ -1537,7 +1702,7 @@ label end:
         assert_eq!(places("screen shop", "shop"), "a17 b20 b24 b25");
         assert_eq!(places("style gate", "gate"), "b23 b26");
         // Who is shown, and how.
-        assert_eq!(places("actor rin", "rin"), "a1 a7 a9 b1 b5");
+        assert_eq!(places("actor rin", "rin"), "a1 a7 a9 a21 b1 b5");
         assert_eq!(places("expression happy", "happy"), "a7 b3");
         assert_eq!(places("pose smile", "smile"), "a8 b4");
         assert_eq!(places("-sad", "sad"), "a7 b5");

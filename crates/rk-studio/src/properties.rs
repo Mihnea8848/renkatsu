@@ -8,10 +8,12 @@
 //! left out; one that waits, for the character to be built or for a later
 //! feature, is shown greyed and says what it waits for.
 
+use crate::daytime_list;
+use crate::daytime_menu;
+use crate::daytimes::{self, Category};
 use crate::kinds::Kind;
-
 use crate::scene::MapTime;
-use crate::scene::{Content, Effect, FlagKind, FlagShape, HotspotMark, LightKind, ObjectId, Place};
+use crate::scene::{Content, Effect, FlagKind, FlagShape, HotspotHighlight, HotspotMark, LightKind, ObjectId, Place};
 use crate::scene_keys::Prop;
 use crate::state::{Look, State};
 use crate::widgets::{self, glyph, hair_h, icon_button, label, Marker};
@@ -21,6 +23,7 @@ use egui_phosphor::regular as icon;
 use rk_chara::face_words::Kind as Pattern;
 use rk_chara::profile::{self, Entry, Profile};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The character page that holds what an H scene leaves on a character:
 /// the liquid on the skin and the clothes now, and the rest of the game's
@@ -32,13 +35,13 @@ const RENKATSU_PAGE: &str = "Renkatsu";
 
 /// How far a number moves per point of drag: positions and scales, then
 /// angles in degrees.
-const FINE: f32 = 0.005;
+pub(crate) const FINE: f32 = 0.005;
 const ANGLE: f32 = 0.5;
 
 pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     let t = &k.t;
     keep_typed_name(ui, st);
-    let Some(before) = st.doc.selection().cloned() else {
+    let Some(before) = st.doc.selection_shown() else {
         if sound_card_page(ui, k, st) {
             return;
         }
@@ -174,6 +177,15 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
         ui.data_mut(|d| d.insert_temp(Id::new(ROWS_SHOWN), 0usize));
         ui.data_mut(|d| d.remove_temp::<String>(Id::new(SECTION_TITLE)));
         page_title(ui, k, page_shown.name, page_shown.glyph);
+        daytime_row(ui, k, st, &before);
+        let set = st.doc.daytime_rows(&before);
+        let turned = set.iter().any(|(row, ..)| *row == "Sun heading");
+        let daytime_marks = DaytimeMarks {
+            names: Category::ALL.map(|c| st.doc.times.picked(c).unwrap_or_default().to_owned()),
+            scene: st.project.open_scene_name(&st.doc.scene().name).to_owned(),
+            set,
+        };
+        ui.data_mut(|d| d.insert_temp(Id::new(DAYTIME_MARKS), Arc::new(daytime_marks)));
         // What the body shows in an H scene. The levels are the game's
         // `siru`: a page of its own, since none of it is of the card.
         let id = ui.id();
@@ -1063,143 +1075,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             Content::Effect { effect } => {
                 let title = effect.label();
                 if has(Part::Own) && section(ui, k, st, 1, title) {
-                    // A value with a range: the design's slider, or the
-                    // plain number where the range is too long for one.
-                    let number = |ui: &mut Ui, name: &str, value: &mut f32, lo: f32, hi: f32| {
-                        row(ui, k, name, None, |ui, rect| {
-                            if hi - lo > 100.0 {
-                                widgets::number(ui, k, rect, id.with(name), value, Marker::None, true, FINE);
-                                *value = value.clamp(lo, hi);
-                            } else {
-                                widgets::slider(ui, k, rect, id.with(name), value, (lo, hi), FINE, 2);
-                            }
-                        });
-                    };
-                    // A colour that is the map's own or the effect's: the
-                    // choice, and the effect's own colour beside it.
-                    let own_colour = |ui: &mut Ui, name: &str, color: &mut Option<[f32; 3]>, start: [f32; 3]| {
-                        row(ui, k, name, None, |ui, rect| {
-                            let field = match color {
-                                Some(_) => rect.with_max_x(rect.left() + (rect.width() * 0.45).round()),
-                                None => rect,
-                            };
-                            let mut chosen = usize::from(color.is_some());
-                            widgets::combo(ui, k, field, id.with(name), &mut chosen, &["Map's own", "Own"]);
-                            if chosen == 0 {
-                                *color = None;
-                            } else if color.is_none() {
-                                *color = Some(start);
-                            }
-                            if let Some(own) = color.as_mut() {
-                                let swatch = rect.with_min_x(field.right() + 4.0);
-                                widgets::color_field(ui, k, swatch, id.with((name, "own")), own);
-                            }
-                        });
-                    };
-                    match effect {
-                        Effect::ColorFilter { filter, blend } => {
-                            row(ui, k, "Filter", None, |ui, rect| {
-                                // First what the scene has by itself, then
-                                // the game's list.
-                                let own = match st.doc.scene().look {
-                                    crate::scene::Look::Krp => "Map's own",
-                                    crate::scene::Look::Arp => "None",
-                                };
-                                let names: Vec<&str> = std::iter::once(own).chain(crate::scene::FILTERS).collect();
-                                let mut chosen = filter.map_or(0, |f| f + 1);
-                                widgets::combo(ui, k, rect, id.with("filter"), &mut chosen, &names);
-                                *filter = chosen.checked_sub(1);
-                            });
-                            number(ui, "Blend", blend, 0.0, 1.0);
-                        }
-                        Effect::Bloom {
-                            intensity,
-                            threshold,
-                            spread,
-                        } => {
-                            number(ui, "Intensity", intensity, 0.0, 4.0);
-                            number(ui, "Threshold", threshold, 0.0, 1.0);
-                            number(ui, "Spread", spread, 0.0, 4.0);
-                        }
-                        Effect::AmbientOcclusion { intensity, radius } => {
-                            number(ui, "Intensity", intensity, 0.0, 4.0);
-                            number(ui, "Radius", radius, 0.0, 2.0);
-                        }
-                        Effect::Vignette { intensity, blur } => {
-                            number(ui, "Intensity", intensity, 0.0, 1.0);
-                            number(ui, "Blur", blur, 0.0, 1.0);
-                        }
-                        Effect::Fog {
-                            color,
-                            height,
-                            start_distance,
-                            visibility,
-                            mist,
-                        } => {
-                            row(ui, k, "Preset", None, |ui, rect| {
-                                use crate::scene::FOG_PRESETS;
-                                let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-                                let same = |x: Option<f32>, y: Option<f32>| match (x, y) {
-                                    (Some(x), Some(y)) => near(x, y),
-                                    (x, y) => x.is_none() && y.is_none(),
-                                };
-                                let current = FOG_PRESETS.iter().position(|p| {
-                                    same(*visibility, p.visibility)
-                                        && same(*mist, p.mist)
-                                        && (p.visibility.is_none() || (*color == p.color && near(*height, p.height)))
-                                });
-                                let mut names: Vec<&str> = FOG_PRESETS.iter().map(|p| p.name).collect();
-                                names.push("Custom");
-                                let mut chosen = current.unwrap_or(FOG_PRESETS.len());
-                                let was = chosen;
-                                widgets::combo(ui, k, rect, id.with("fog preset"), &mut chosen, &names);
-                                if chosen != was {
-                                    if let Some(p) = FOG_PRESETS.get(chosen) {
-                                        *color = p.color;
-                                        *height = p.height;
-                                        *visibility = p.visibility;
-                                        *mist = p.mist;
-                                        *start_distance = 0.0;
-                                    }
-                                }
-                            });
-                            own_colour(ui, "Colour", color, [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0]);
-                            if visibility.is_none() && mist.is_none() {
-                                // CharaStudio's fog.
-                                number(ui, "Height", height, 0.0, 50.0);
-                                number(ui, "Start distance", start_distance, 0.0, 50.0);
-                            } else {
-                                let mut see = visibility.unwrap_or(1000.0);
-                                number(ui, "Visibility", &mut see, 0.5, 1000.0);
-                                *visibility = Some(see);
-                                row(ui, k, "Ground mist", None, |ui, rect| {
-                                    let mut on = mist.is_some();
-                                    widgets::checkbox(ui, k, rect, id.with("mist"), &mut on, "");
-                                    *mist = match (on, *mist) {
-                                        (true, None) => Some(6.0),
-                                        (false, _) => None,
-                                        (true, m) => m,
-                                    };
-                                });
-                                if let Some(m) = mist {
-                                    number(ui, "Mist height", height, 0.05, 10.0);
-                                    number(ui, "Mist visibility", m, 0.5, 1000.0);
-                                }
-                            }
-                        }
-                        Effect::DepthOfField { focal_size, aperture } => {
-                            // CharaStudio's focal size and aperture.
-                            number(ui, "Sharp range", focal_size, 0.0, 2.0);
-                            number(ui, "Blur", aperture, 0.0, 1.0);
-                        }
-                        Effect::SunShafts { threshold, color } => {
-                            // CharaStudio's threshold and colour.
-                            row(ui, k, "Sky brightness", None, |ui, rect| {
-                                widgets::color_field(ui, k, rect, id.with("threshold"), threshold);
-                            });
-                            own_colour(ui, "Ray colour", color, [1.0; 3]);
-                        }
-                    }
+                    effect_rows(ui, k, id, st.doc.scene().look, effect);
                     section_end(ui, k);
                 }
             }
@@ -1209,6 +1085,8 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 size,
                 caption,
                 mark,
+                highlight,
+                color,
                 actor,
                 to_scene,
                 to_flag,
@@ -1277,6 +1155,14 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                                 widgets::segmented(ui, k, rect, id.with("mark"), &mut chosen, &names);
                                 *mark = HotspotMark::ALL[chosen];
                             });
+                            row(ui, k, "Highlight", None, |ui, rect| {
+                                let mut chosen = HotspotHighlight::ALL.iter().position(|h| h == highlight).unwrap_or(0);
+                                let names = HotspotHighlight::ALL.map(|h| h.label());
+                                widgets::segmented(ui, k, rect, id.with("highlight"), &mut chosen, &names);
+                                *highlight = HotspotHighlight::ALL[chosen];
+                            });
+                            let accent = widgets::hex_color(&st.project.file.game.accent).unwrap_or([1.0; 3]);
+                            own_colour(ui, k, id, "Accent", "Colour", color, accent);
                         }
                         FlagKind::Gateway => {
                             row(ui, k, "To scene", None, |ui, rect| {
@@ -1364,6 +1250,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                 let file = st.map_pictures.sidecar(&sidecar);
                 let times = file.as_ref().map_or_else(Vec::new, |f| f.times.clone());
                 if has(Part::Own) && section(ui, k, st, 1, "Map") {
+                    let explained = crate::hint::rows(ui, Some(crate::map_menu::about));
                     row(ui, k, "Map", None, |ui, rect| {
                         let side = rect.height();
                         let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
@@ -1391,35 +1278,16 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                             show_maps = true;
                         }
                     });
-                    let game = st.games.ready(&st.project.mods_dir());
-                    let own = file
-                        .as_ref()
-                        .and_then(|f| Some((f.first_time(), sidecar.parent()?.join(f.thumbnail.as_ref()?))));
-                    let bundle = file.as_ref().map_or("", |f| f.scene_bundle()).to_owned();
-                    let pictures = MapTime::ALL.map(|t| {
-                        if !times.contains(&t) {
-                            return None;
-                        }
-                        let own = own.as_ref().filter(|(first, _)| *first == t).map(|(_, p)| p.as_path());
-                        st.map_pictures
-                            .get(ui.ctx(), game.as_deref(), &bundle, t, own, st.scripted)
-                    });
+                    let pictures = crate::map_menu::light_pictures(ui.ctx(), st, map);
                     time_pictures(ui, k, id.with("map time"), time, &times, &pictures);
-                    let none = file
-                        .as_ref()
-                        .is_some_and(|f| f.walls.is_empty())
-                        .then_some("This map has no walls that hide");
-                    if none.is_none() {
-                        row(ui, k, "Hide walls", none, |ui, rect| {
-                            widgets::checkbox(ui, k, rect, id.with("hide walls"), hide_walls, "");
-                        });
-                    }
                     let mut angles = sun.unwrap_or(own_sun);
                     let before = angles;
                     let mut reset = false;
                     row(ui, k, "Sun heading", None, |ui, rect| {
-                        let turned = sun.is_some();
-                        reset = crate::map_menu::sun_heading(ui, k, rect, id.with("sun heading"), &mut angles, turned);
+                        // Beside the mark of the time of day, where one is.
+                        let left = if turned { 32.0 } else { MARK };
+                        let at = sun.map(|_| Pos2::new(rect.left() - left, rect.center().y));
+                        reset = crate::map_menu::sun_heading(ui, k, rect, id.with("sun heading"), &mut angles, at);
                     });
                     row(ui, k, "Sun elevation", None, |ui, rect| {
                         crate::map_menu::sun_elevation(ui, k, rect, id.with("sun elevation"), &mut angles);
@@ -1433,21 +1301,18 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
                         widgets::slider(ui, k, rect, id.with("map light"), light_intensity, (0.0, 1.0), FINE, 2);
                     });
                     row(ui, k, "Filter decay", None, |ui, rect| {
-                        // How far the colour filter has faded when the map
-                        // has no light.
-                        const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-                        let names = ["None", "25%", "50%", "75%", "100%"];
-                        let mut chosen = STEPS
-                            .iter()
-                            .enumerate()
-                            .min_by(|a, b| (a.1 - *filter_decay).abs().total_cmp(&(b.1 - *filter_decay).abs()))
-                            .map_or(2, |(i, _)| i);
-                        let was = chosen;
-                        chosen = widgets::steps(ui, k, rect, id.with("filter decay"), chosen, &names).unwrap_or(chosen);
-                        if chosen != was {
-                            *filter_decay = STEPS[chosen];
-                        }
+                        filter_decay_steps(ui, k, rect, id.with("filter decay"), filter_decay);
                     });
+                    let none = file
+                        .as_ref()
+                        .is_some_and(|f| f.walls.is_empty())
+                        .then_some("This map has no walls that hide");
+                    if none.is_none() {
+                        row(ui, k, "Hide walls", none, |ui, rect| {
+                            widgets::checkbox(ui, k, rect, id.with("hide walls"), hide_walls, "");
+                        });
+                    }
+                    crate::hint::rows(ui, explained);
                     section_end(ui, k);
                 }
             }
@@ -1505,8 +1370,13 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
             object.transform.rotation = [0.0; 3];
             object.transform.scale = [1.0; 3];
         }
+        ui.data_mut(|d| d.remove_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
         no_matches(ui, k);
     });
+    let clicked = ui.data_mut(|d| d.remove_temp::<(&'static str, Category, f32)>(Id::new(MARK_CLICKED)));
+    if let Some((row, category, y)) = clicked {
+        daytime_list::toggle(st, before.id, category, row, ui.max_rect(), y);
+    }
     // A section asked for that this object does not have: nothing to open.
     st.show_section = None;
     if let Content::Character { profile, .. } = &mut object.content {
@@ -1523,7 +1393,7 @@ pub fn show(ui: &mut Ui, k: &Look, st: &mut State) {
     }
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
-        st.doc.edit(object, held);
+        st.doc.edit_shown(&before, object, held);
     }
     for prop in toggled_props {
         crate::keying::toggle_prop(st, before.id, prop);
@@ -3175,7 +3045,7 @@ fn pattern_row(
     // and larger in the grid.
     let [w, h] = set.size();
     let (w, h) = (w as f32 * 0.25, h as f32 * 0.25);
-    sized_row(ui, k, name, off, (h + 4.0 - k.d.row).max(0.0), |ui, rect| {
+    sized_row(ui, k, name, off, (h + 4.0 - k.d.row).max(0.0), 0.0, |ui, rect| {
         let (rect, click) = key_mark(ui, k, rect, ui_id.with("key"), key);
         clicked = click;
         let field = Rect::from_min_size(rect.min, Vec2::new(rect.width(), h + 4.0));
@@ -3899,7 +3769,7 @@ fn hover_why(ui: &mut Ui, rect: Rect, id: Id, why: &str) {
 }
 
 /// `text` as it fits into `room`: whole, or cut short with an ellipsis.
-fn elided(ui: &Ui, text: &str, font: egui::FontId, room: f32) -> String {
+pub(crate) fn elided(ui: &Ui, text: &str, font: egui::FontId, room: f32) -> String {
     if widgets::text_width(ui, text, font.clone()) <= room {
         return text.to_owned();
     }
@@ -4257,8 +4127,36 @@ fn options_button(ui: &mut Ui, k: &Look, st: &mut State, at: Rect, id: Id) {
 const SEARCH: &str = "property search";
 
 /// What the search box holds, lowercase; empty for nothing.
-fn searched(ui: &Ui) -> String {
+pub(crate) fn searched(ui: &Ui) -> String {
     ui.data(|d| d.get_temp::<String>(Id::new(SEARCH))).unwrap_or_default()
+}
+
+/// Draws `add` as if the search box held `query` and the rows were in the
+/// section `title`, and returns how many of them it showed. For the
+/// settings windows, whose search is not the one of Properties.
+pub(crate) fn searching(ui: &mut Ui, query: &str, title: &str, add: impl FnOnce(&mut Ui)) -> usize {
+    let ids = [Id::new(SEARCH), Id::new(SECTION_TITLE)];
+    let rows = Id::new(ROWS_SHOWN);
+    let own = [query, title].map(str::to_lowercase);
+    let (before, shown) = ui.data_mut(|d| {
+        let before = ids.map(|id| d.get_temp::<String>(id).unwrap_or_default());
+        for (id, text) in ids.into_iter().zip(own) {
+            d.insert_temp(id, text);
+        }
+        (before, d.get_temp::<usize>(rows).unwrap_or(0))
+    });
+    add(ui);
+    ui.data_mut(|d| {
+        for (id, text) in ids.into_iter().zip(before) {
+            d.insert_temp(id, text);
+        }
+        d.get_temp::<usize>(rows).unwrap_or(0) - shown
+    })
+}
+
+/// Whether the search leaves a row named `name`.
+pub(crate) fn found(ui: &Ui, name: &str) -> bool {
+    matches(ui, name, &searched(ui))
 }
 
 /// How many rows this frame's panel has shown, for a search that finds
@@ -4416,7 +4314,7 @@ pub(crate) fn section_end(ui: &mut Ui, k: &Look) {
 /// A small name over a few rows of a long section that belong together,
 /// with a line to the section's right end. Not while a search shows the
 /// rows alone.
-fn sub(ui: &mut Ui, k: &Look, name: &str) {
+pub(crate) fn sub(ui: &mut Ui, k: &Look, name: &str) {
     if searched(ui).is_empty() {
         sub_shown(ui, k, name);
     }
@@ -4469,7 +4367,8 @@ fn time_pictures(
     let w = ((right - split - 2.0 * GAP) / 3.0).floor();
     let h = (w * 9.0 / 16.0).round();
     let extra = h + 28.0 - k.field();
-    sized_row(ui, k, "Time of day", None, extra, |ui, rect| {
+    let middle = 4.0 + (h - k.field()) / 2.0;
+    sized_row(ui, k, "Map light", None, extra, middle, |ui, rect| {
         for (i, when) in MapTime::ALL.into_iter().enumerate() {
             let cell = Rect::from_min_size(
                 Pos2::new(rect.left() + i as f32 * (w + GAP), rect.top() + 4.0),
@@ -4529,14 +4428,270 @@ fn value_span(width: f32) -> (f32, f32) {
 /// into the rectangle of the right column. `off` greys the value and takes
 /// it out of use, and is what the pointer is told about why.
 pub(crate) fn row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, add: impl FnOnce(&mut Ui, Rect)) {
-    sized_row(ui, k, name, off, 0.0, add);
+    sized_row(ui, k, name, off, 0.0, 0.0, add);
 }
 
-/// A row as `row`, `extra` taller, its name on the first line and its
-/// value growing down from there.
-fn sized_row(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
+/// The values of an effect.
+fn effect_rows(ui: &mut Ui, k: &Look, id: Id, look: crate::scene::Look, effect: &mut Effect) {
+    let ranges = effect.clone();
+    // The design's slider, or the plain number where the range is too long
+    // for one.
+    let number = |ui: &mut Ui, name: &str, value: &mut f32| {
+        let (lo, hi) = ranges.range(name);
+        row(ui, k, name, None, |ui, rect| {
+            if hi - lo > 100.0 {
+                widgets::number(ui, k, rect, id.with(name), value, Marker::None, true, FINE);
+                *value = value.clamp(lo, hi);
+            } else {
+                widgets::slider(ui, k, rect, id.with(name), value, (lo, hi), FINE, 2);
+            }
+        });
+    };
+    match effect {
+        Effect::ColorFilter { filter, blend } => {
+            row(ui, k, "Filter", None, |ui, rect| {
+                // First what the scene has by itself, then the game's list.
+                let own = match look {
+                    crate::scene::Look::Krp => "Map's own",
+                    crate::scene::Look::Arp => "None",
+                };
+                let names: Vec<&str> = std::iter::once(own).chain(crate::scene::FILTERS).collect();
+                let mut chosen = filter.map_or(0, |f| f + 1);
+                widgets::combo(ui, k, rect, id.with("filter"), &mut chosen, &names);
+                *filter = chosen.checked_sub(1);
+            });
+            number(ui, "Blend", blend);
+        }
+        Effect::Bloom {
+            intensity,
+            threshold,
+            spread,
+        } => {
+            number(ui, "Intensity", intensity);
+            number(ui, "Threshold", threshold);
+            number(ui, "Spread", spread);
+        }
+        Effect::AmbientOcclusion { intensity, radius } => {
+            number(ui, "Intensity", intensity);
+            number(ui, "Radius", radius);
+        }
+        Effect::Vignette { intensity, blur } => {
+            number(ui, "Intensity", intensity);
+            number(ui, "Blur", blur);
+        }
+        Effect::Fog {
+            color,
+            height,
+            start_distance,
+            visibility,
+            mist,
+        } => {
+            row(ui, k, "Preset", None, |ui, rect| {
+                use crate::scene::FOG_PRESETS;
+                let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+                let same = |x: Option<f32>, y: Option<f32>| match (x, y) {
+                    (Some(x), Some(y)) => near(x, y),
+                    (x, y) => x.is_none() && y.is_none(),
+                };
+                let current = FOG_PRESETS.iter().position(|p| {
+                    same(*visibility, p.visibility)
+                        && same(*mist, p.mist)
+                        && (p.visibility.is_none() || (*color == p.color && near(*height, p.height)))
+                });
+                let mut names: Vec<&str> = FOG_PRESETS.iter().map(|p| p.name).collect();
+                names.push("Custom");
+                let mut chosen = current.unwrap_or(FOG_PRESETS.len());
+                let was = chosen;
+                widgets::combo(ui, k, rect, id.with("fog preset"), &mut chosen, &names);
+                if chosen != was {
+                    if let Some(p) = FOG_PRESETS.get(chosen) {
+                        *color = p.color;
+                        *height = p.height;
+                        *visibility = p.visibility;
+                        *mist = p.mist;
+                        *start_distance = 0.0;
+                    }
+                }
+            });
+            own_colour(ui, k, id, "Map's own", "Colour", color, crate::scene::FOG_COLOUR);
+            if visibility.is_none() && mist.is_none() {
+                // CharaStudio's fog.
+                number(ui, "Height", height);
+                number(ui, "Start distance", start_distance);
+            } else {
+                let was = visibility.unwrap_or(1000.0);
+                let mut see = was;
+                number(ui, "Visibility", &mut see);
+                if see != was {
+                    *visibility = Some(see);
+                }
+                row(ui, k, "Ground mist", None, |ui, rect| {
+                    let mut on = mist.is_some();
+                    widgets::checkbox(ui, k, rect, id.with("mist"), &mut on, "");
+                    *mist = match (on, *mist) {
+                        (true, None) => Some(6.0),
+                        (false, _) => None,
+                        (true, m) => m,
+                    };
+                });
+                if let Some(m) = mist {
+                    number(ui, "Mist height", height);
+                    number(ui, "Mist visibility", m);
+                }
+            }
+        }
+        Effect::DepthOfField { focal_size, aperture } => {
+            // CharaStudio's focal size and aperture.
+            number(ui, "Sharp range", focal_size);
+            number(ui, "Blur", aperture);
+        }
+        Effect::SunShafts { threshold, color } => {
+            // CharaStudio's threshold and colour.
+            row(ui, k, "Sky brightness", None, |ui, rect| {
+                widgets::color_field(ui, k, rect, id.with("threshold"), threshold);
+            });
+            own_colour(ui, k, id, "Map's own", "Ray colour", color, [1.0; 3]);
+        }
+    }
+}
+
+/// How far the colour filter has faded when the map has no light.
+fn filter_decay_steps(ui: &mut Ui, k: &Look, rect: Rect, id: Id, decay: &mut f32) {
+    const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+    let names = ["None", "25%", "50%", "75%", "100%"];
+    let off = |step: f32| (step - *decay).abs();
+    let chosen = (0..STEPS.len())
+        .min_by(|a, b| off(STEPS[*a]).total_cmp(&off(STEPS[*b])))
+        .unwrap_or(2);
+    let next = widgets::steps(ui, k, rect, id, chosen, &names).unwrap_or(chosen);
+    if next != chosen {
+        *decay = STEPS[next];
+    }
+}
+
+/// A colour that is `other`'s unless it has its own: the choice, and its
+/// own beside it.
+fn own_colour(
+    ui: &mut Ui,
+    k: &Look,
+    id: egui::Id,
+    other: &str,
+    name: &str,
+    color: &mut Option<[f32; 3]>,
+    start: [f32; 3],
+) {
+    row(ui, k, name, None, |ui, rect| {
+        let field = match color {
+            Some(_) => rect.with_max_x(rect.left() + (rect.width() * 0.45).round()),
+            None => rect,
+        };
+        let mut chosen = usize::from(color.is_some());
+        widgets::combo(ui, k, field, id.with(name), &mut chosen, &[other, "Own"]);
+        if chosen == 0 {
+            *color = None;
+        } else if color.is_none() {
+            *color = Some(start);
+        }
+        if let Some(own) = color.as_mut() {
+            let swatch = rect.with_min_x(field.right() + 4.0);
+            widgets::color_field(ui, k, swatch, id.with((name, "own")), own);
+        }
+    });
+}
+
+/// A row as `row`, `extra` taller, its name `drop` below the first line and
+/// its value growing down from there.
+fn sized_row(
+    ui: &mut Ui,
+    k: &Look,
+    name: &str,
+    off: Option<&str>,
+    extra: f32,
+    drop: f32,
+    add: impl FnOnce(&mut Ui, Rect),
+) {
     if matches(ui, name, &searched(ui)) {
-        sized_row_shown(ui, k, name, off, extra, add);
+        sized_row_shown(ui, k, name, off, extra, drop, add);
+    }
+}
+
+/// The rows of the open page whose values the time of day, the weather or
+/// the event changes.
+#[derive(Default)]
+struct DaytimeMarks {
+    /// Of the three that show, by category.
+    names: [String; 3],
+    scene: String,
+    set: Vec<(&'static str, Category, crate::daytime_slots::Set)>,
+}
+
+const DAYTIME_MARKS: &str = "property daytime marks";
+const MARK_CLICKED: &str = "property daytime mark clicked";
+/// How far before a row's value the middle of its mark stands.
+const MARK: f32 = 14.0;
+
+/// Marks a value that one of them changes, in front of its field.
+/// Returns whether it does.
+fn daytime_mark(ui: &mut Ui, k: &Look, name: &str, at: Pos2) -> bool {
+    let marks = ui.data(|d| d.get_temp::<Arc<DaytimeMarks>>(Id::new(DAYTIME_MARKS)));
+    let Some(marks) = marks else { return false };
+    let Some((row, category, set)) = marks.set.iter().find(|(row, ..)| *row == name) else {
+        return false;
+    };
+    let group = daytime_menu::group(*category);
+    let (sign, color, place) = match set {
+        crate::daytime_slots::Set::Everywhere => (group.sign, group.color, "All".to_owned()),
+        crate::daytime_slots::Set::Here => (daytime_menu::OWN, k.t.select_bright, format!("Only {}", marks.scene)),
+    };
+    let button = Rect::from_center_size(at, Vec2::splat(18.0));
+    let resp = ui.interact(button, ui.id().with(("daytime mark", name)), Sense::click());
+    crate::hint::on(&resp, k, || {
+        let text = match category {
+            Category::Time => "The time of day changes this value. A click on the mark shows it for every time.",
+            Category::Weather => {
+                "The weather changes this value. A click on the mark shows it for every weather and time."
+            }
+            Category::Event => {
+                "The event changes this value. A click on the mark shows it for every event, weather and time."
+            }
+        };
+        crate::hint::Hint::new(sign, format!("Set by {}", marks.names[*category as usize]), text)
+            .tint(color)
+            .fact("Scenes", place)
+    });
+    if resp.hovered() {
+        ui.painter().rect_filled(button, k.radius(), k.t.control);
+    }
+    glyph(ui.painter(), k, at, sign, 14.0, color);
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(Id::new(MARK_CLICKED), (*row, *category, at.y)));
+    }
+    true
+}
+
+/// Where an edit goes while a time of day, a weather or an event shows: to
+/// the one chosen last, in this scene or in all of them.
+fn daytime_row(ui: &mut Ui, k: &Look, st: &mut State, object: &crate::scene::Object) {
+    let Some(time) = st.doc.edited().filter(|_| daytimes::can_change(object)) else {
+        return;
+    };
+    if !searched(ui).is_empty() {
+        return;
+    }
+    let name = format!("Edit {time} in");
+    let scene = st.project.open_scene_name(&st.doc.scene().name).to_owned();
+    row(ui, k, &name, None, |ui, rect| {
+        // A light is one scene's.
+        if object.kind() == Kind::Light {
+            label(ui.painter(), k, rect.left_center(), &scene, k.t.text_dim);
+            return;
+        }
+        crate::daytime_value::places(ui, k, st, rect);
+    });
+    if st.doc.daytime().is_some() && st.doc.edited_category() != Some(Category::Time) {
+        row(ui, k, "When", None, |ui, rect| {
+            crate::daytime_value::when(ui, k, st, rect)
+        });
     }
 }
 
@@ -4556,7 +4711,15 @@ fn wide_row(ui: &mut Ui, k: &Look, name: &str, add: impl FnOnce(&mut Ui, Rect)) 
     add(ui, line);
 }
 
-fn sized_row_shown(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: f32, add: impl FnOnce(&mut Ui, Rect)) {
+fn sized_row_shown(
+    ui: &mut Ui,
+    k: &Look,
+    name: &str,
+    off: Option<&str>,
+    extra: f32,
+    drop: f32,
+    add: impl FnOnce(&mut Ui, Rect),
+) {
     row_shown(ui);
     let t = &k.t;
     let name_color = if off.is_some() { t.text_dim } else { t.text };
@@ -4566,25 +4729,21 @@ fn sized_row_shown(ui: &mut Ui, k: &Look, name: &str, off: Option<&str>, extra: 
     let (from, mut to) = (rect.left() + from, rect.left() + to);
     // The name stands on the first line, as in a row of one line.
     let y = rect.top() + h / 2.0;
-    // A name too long for its column is cut short, and the pointer is
-    // told the whole of it.
-    let room = from - 6.0 - (rect.left() + NAME_LEFT);
+    let marked = daytime_mark(ui, k, name, Pos2::new(from - MARK, y + drop));
+    let room = from - if marked { 24.0 } else { 6.0 } - (rect.left() + NAME_LEFT);
     let shown = elided(ui, name, k.font(), room);
     let end = label(
         ui.painter(),
         k,
-        Pos2::new(rect.left() + NAME_LEFT, y),
+        Pos2::new(rect.left() + NAME_LEFT, y + drop),
         &shown,
         name_color,
     );
-    if shown != name {
-        let at = Rect::from_min_max(
-            Pos2::new(rect.left() + NAME_LEFT, rect.top()),
-            Pos2::new(end, rect.top() + h),
-        );
-        ui.interact(at, ui.id().with(("name", name)), Sense::hover())
-            .on_hover_text(name);
-    }
+    let at = Rect::from_min_max(
+        Pos2::new(rect.left() + NAME_LEFT, rect.top() + drop),
+        Pos2::new(end, rect.top() + drop + h),
+    );
+    crate::hint::row(ui, k, at, name, shown != name);
     if ui.data(|d| d.get_temp::<bool>(Id::new(KEYS))).unwrap_or(false) {
         to -= KEY_COLUMN;
     }
@@ -4683,6 +4842,33 @@ mod tests {
             pressed: true,
             repeat: false,
             modifiers,
+        }
+    }
+
+    #[test]
+    fn a_fog_that_is_looked_at_stays_as_it_is() {
+        use crate::scene::{Content, Effect};
+        for (visibility, mist) in [
+            (None, None),
+            (None, Some(6.0)),
+            (Some(40.0), None),
+            (Some(40.0), Some(6.0)),
+        ] {
+            let fog = Effect::Fog {
+                color: None,
+                height: 1.0,
+                start_distance: 0.0,
+                visibility,
+                mist,
+            };
+            let mut st = State::new(Project::none(), Scene::new());
+            st.doc.add("Mist", Content::Effect { effect: fog });
+            let was = st.doc.scene().clone();
+            st.doc.clear_history();
+            let mut drawn = Drawn::new();
+            (0..3).for_each(|_| drawn.frame(&mut st, Vec::new()));
+            assert_eq!(*st.doc.scene(), was);
+            assert!(!st.doc.can_undo(), "{visibility:?} {mist:?}");
         }
     }
 

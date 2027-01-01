@@ -27,6 +27,8 @@ pub enum Art {
     KoFi,
     /// What a project made from the Ready scene opens on.
     ReadyScene,
+    /// The story of the Visual novel template, as it plays.
+    NovelScene,
 }
 
 impl Art {
@@ -72,6 +74,7 @@ impl Art {
             Art::GitHub => include_bytes!("../assets/brand/github.webp"),
             Art::KoFi => include_bytes!("../assets/brand/kofi.webp"),
             Art::ReadyScene => include_bytes!("../assets/brand/ready-scene.webp"),
+            Art::NovelScene => include_bytes!("../assets/brand/novel-scene.webp"),
         })
     }
 }

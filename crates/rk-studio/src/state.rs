@@ -473,6 +473,8 @@ pub struct State {
     pub settle: Vec<ObjectId>,
     /// Where the default character of the project being made will stand.
     stage: Option<Setting>,
+    /// The maps that the scenes of a template still wait for.
+    scenery: Vec<crate::templates::TemplateMap>,
     /// The scene being edited, with the selection and the undo history.
     pub doc: Document,
     /// The scene as it was last saved, to tell unsaved changes by.
@@ -586,7 +588,7 @@ pub struct State {
     /// and whether it was cut.
     pub clipboard: Option<(String, bool)>,
     /// The objects that were copied in the Outliner.
-    pub scene_clipboard: Vec<crate::scene::Object>,
+    pub scene_clipboard: crate::scene::Copied,
     /// The window that imports animations, while it shows.
     pub importer: Option<crate::anim_import::Importer>,
     /// An H position dropped on a character, while a list asks who plays
@@ -657,6 +659,12 @@ pub struct State {
     profiles: std::collections::HashMap<PathBuf, Option<rk_chara::profile::Profile>>,
     /// The project's animations, for the Content panel and Properties.
     pub animations: crate::animations::Shelf,
+    pub daytimes: crate::daytimes::Daytimes,
+    pub daytime_menu: crate::daytime_menu::Menu,
+    /// The time of day its page in Project Settings shows.
+    pub daytime_page: crate::daytime_page::Page,
+    pub daytime_list: Option<crate::daytime_list::List>,
+    pub daytime_tab: crate::daytime_tab::Tab,
 
     pub scene_search: String,
     pub property_search: String,
@@ -1147,7 +1155,7 @@ impl State {
 
     /// The editor on a project and its scene.
     pub fn new(project: Project, scene: Scene) -> Self {
-        State {
+        let mut st = State {
             title_bar: TitleBar::A,
             map_scroll: None,
             map_pictures: crate::map_library::Pictures::default(),
@@ -1175,6 +1183,7 @@ impl State {
             focus_pending: None,
             settle: Vec::new(),
             stage: None,
+            scenery: Vec::new(),
             saved: scene.clone(),
             doc: Document::new(scene),
             games: Games::default(),
@@ -1227,7 +1236,7 @@ impl State {
             renaming_in_tree: false,
             focus: crate::panels::Panel::Viewport,
             clipboard: None,
-            scene_clipboard: Vec::new(),
+            scene_clipboard: Default::default(),
             importer: None,
             pair_pick: None,
             log: Log::new(),
@@ -1261,6 +1270,11 @@ impl State {
             property_tab: 0,
             profiles: Default::default(),
             animations: Default::default(),
+            daytimes: Default::default(),
+            daytime_menu: Default::default(),
+            daytime_page: Default::default(),
+            daytime_list: None,
+            daytime_tab: Default::default(),
             scene_search: String::new(),
             property_search: String::new(),
             bone_search: String::new(),
@@ -1293,7 +1307,9 @@ impl State {
             settings_changed: false,
             content_folded: HashSet::new(),
             frame_time: 0.0,
-        }
+        };
+        st.read_daytimes();
+        st
     }
 
     /// The kind and name of the selected object.
@@ -1397,9 +1413,9 @@ impl State {
                 }
             }
             Command::ToggleHidden => {
-                if let Some(visible) = self.doc.selection().map(|o| o.visible) {
+                if let Some(id) = self.doc.selection().map(|o| o.id) {
                     let all = self.doc.selected_all();
-                    self.doc.set_visible_many(&all, !visible);
+                    self.doc.switch(&all, !self.doc.visible(id));
                 }
             }
             Command::Copy => {
@@ -1460,13 +1476,7 @@ impl State {
                         _ => None,
                     });
                 if let Some(file) = file {
-                    let rel = file.to_string_lossy().replace('\\', "/");
-                    if let Some((folder, _)) = rel.rsplit_once('/') {
-                        self.open_folder(folder);
-                    }
-                    self.assets = vec![rel];
-                    self.asset = Some(file);
-                    self.show_content = true;
+                    self.show_file(file);
                 }
             }
             Command::HideOthers => {
@@ -1686,6 +1696,9 @@ impl State {
             Some(game) => game.edited(),
             None => (&self.doc, &self.saved),
         };
+        if !doc.times.unsaved().is_empty() {
+            return true;
+        }
         match doc.driven_at() {
             Some(time) if crate::scene_keys::any(saved) => {
                 let mut saved = saved.clone();
@@ -1762,15 +1775,25 @@ impl State {
         if !self.save_scripts(true) {
             return false;
         }
+        let times = self.doc.times.unsaved();
+        let wrong = crate::daytimes::write_all(&self.project.root, &times);
         match self.project.save_scene(self.doc.scene()) {
             Ok(()) => {
+                if !times.is_empty() {
+                    self.read_daytimes();
+                }
                 self.story.stale = true;
                 self.scene_pictures.clear();
                 self.saved = self.doc.scene().clone();
                 self.log.info(format!("Saved {}", self.project.file.name));
-                self.say("Saved");
+                let all = wrong.is_empty();
+                match all {
+                    true => self.say("Saved"),
+                    false => self.say_wrong("Saved, but not every time of day"),
+                }
+                wrong.into_iter().for_each(|w| self.log.error(w));
                 self.take_picture();
-                true
+                all
             }
             Err(e) => {
                 self.log.error(format!("The project could not be saved: {e:#}"));
@@ -1889,7 +1912,12 @@ impl State {
         let Some(template) = crate::templates::list().into_iter().nth(i) else {
             return;
         };
-        let added = match self.project.add_template(&template) {
+        if let Some(why) = template.clash(&self.project) {
+            self.log.warn(format!("{} was not added. {why}", template.name));
+            return;
+        }
+        let character = self.default_card().is_some();
+        let added = match self.project.add_template(&template, character) {
             Ok(added) => added,
             Err(e) => {
                 self.log.error(format!("{} could not be added: {e:#}", template.name));
@@ -1910,8 +1938,9 @@ impl State {
             Ok(scene) => {
                 self.switch_scene(scene);
                 if added.character_scene.as_ref() == Some(first) {
-                    self.add_default_character();
+                    self.add_default_character(DEFAULT_NAME, true);
                 }
+                self.bring(&template, added.maps);
             }
             Err(e) => self.log.error(format!("The scene could not be opened: {e:#}")),
         }
@@ -1960,7 +1989,9 @@ impl State {
         self.focus_pending = None;
         self.settle.clear();
         self.saved = scene.clone();
+        let times = std::mem::take(&mut self.doc.times);
         self.doc = Document::new(scene);
+        self.doc.times = times;
         self.playback = Playback::Playing;
         self.clock = 0.0;
         if let Some(live) = self.live.as_mut().filter(|_| !same) {
@@ -1974,7 +2005,9 @@ impl State {
             .info(format!("Opened {}", self.project.open_scene_name(&scene.name)));
         self.focus_pending = None;
         self.saved = scene.clone();
+        let times = self.doc.times.as_saved();
         self.doc = Document::new(scene);
+        self.doc.times = times;
         self.playback = Playback::Stopped;
         self.clock = 0.0;
         self.folded.clear();
@@ -2146,12 +2179,13 @@ impl State {
         self.library.eager = eager;
         self.library.mugshots = mugshots;
         self.animations.refresh(&self.project);
+        self.read_daytimes();
         self.subfolder = project::FOLDERS[0].to_owned();
         self.folder_back.clear();
         self.folder_forward.clear();
         self.content_renaming = None;
         self.clipboard = None;
-        self.scene_clipboard.clear();
+        self.scene_clipboard = Default::default();
         self.importer = None;
         self.playback = Playback::Stopped;
         self.clock = 0.0;
@@ -2238,7 +2272,7 @@ impl State {
             .context("no such template")?;
         let mut project = Project::create(root, name)?;
         project.file.game = template.game_settings(&project.file.game)?;
-        let added = project.add_template(&template)?;
+        let added = project.add_template(&template, self.default_card().is_some())?;
         let start = added.scenes.first().cloned();
         let stage = template.scenes.iter().find(|s| s.default_character);
         let stage = stage.and_then(|s| s.stage.clone());
@@ -2256,8 +2290,90 @@ impl State {
             live.view_from(&camera);
         }
         self.start_fresh(start.is_some() && added.character_scene == start);
+        self.bring(&template, added.maps);
         self.begin_opening();
         Ok(())
+    }
+
+    /// Brings in what the story of a template needs, as far as it is there:
+    /// its character and the maps of its scenes.
+    fn bring(&mut self, template: &crate::templates::Template, maps: Vec<crate::templates::TemplateMap>) {
+        if let Some(name) = &template.character {
+            let card = format!("{}/{name}.png", project::CHARACTERS);
+            if !self.project.root.join(card).is_file() {
+                self.add_default_character(name, false);
+            }
+        }
+        self.scenery = maps;
+        if self.scripted {
+            self.furnish();
+        }
+    }
+
+    /// Puts the maps that wait into their scenes, once a job has brought
+    /// them.
+    fn furnish(&mut self) {
+        let wanted = std::mem::take(&mut self.scenery);
+        let game = self.games.shared(&self.project.mods_dir()).ok();
+        let list = game.as_ref().map(|g| rk_map::list::read(g, false)).unwrap_or_default();
+        let maps: Vec<_> = wanted
+            .iter()
+            .filter_map(|w| Some((w.scene.clone(), list.iter().find(|e| e.bundle == w.bundle)?.clone())))
+            .collect();
+        if maps.len() < wanted.len() {
+            self.log.warn(
+                "Scenes start without their map: choose the Koikatsu folder or install Starter Content: Maps, \
+                 under Window, Packages",
+            );
+        }
+        let Some(game) = game.filter(|_| !maps.is_empty()) else {
+            return;
+        };
+        let project = self.project.clone();
+        let work = move |p: &crate::jobs::Progress| -> Result<Vec<(String, String)>> {
+            let import = |(scene, entry): (String, rk_map::list::Entry)| {
+                let plan = crate::maps::plan(&game, &entry)?;
+                let file = crate::maps::import(&game, &project, &plan, &mut |_| p.check())?;
+                Ok((scene, file))
+            };
+            maps.into_iter().map(import).collect()
+        };
+        let root = self.project.root.clone();
+        let done = move |st: &mut State, maps: Result<Vec<(String, String)>>| {
+            st.importing = st.importing.saturating_sub(1);
+            if st.project.root != root {
+                return;
+            }
+            let placed = maps.and_then(|maps| maps.iter().try_for_each(|(scene, file)| st.place_map(scene, file)));
+            if let Err(e) = placed {
+                st.log.warn(format!("Scenes start without their map: {e:#}"));
+            }
+            st.refresh_content();
+            st.started();
+        };
+        self.importing += 1;
+        if self.scripted {
+            let maps = work(&crate::jobs::Progress::new(None));
+            done(self, maps);
+        } else {
+            self.jobs.spawn("Preparing the scenes", Show::Quiet, work, done);
+        }
+    }
+
+    /// Puts a map of the project into one of its scenes, open or not.
+    fn place_map(&mut self, rel: &str, file: &str) -> Result<()> {
+        let map = crate::maps::MapFile::read(&self.project.root.join(file))?;
+        let content = Content::map(PathBuf::from(file), map.first_time());
+        if rel == self.project.file.scene {
+            self.doc.add(&map.name, content);
+            self.doc.add_map_effects();
+            self.doc.selected = None;
+            return Ok(());
+        }
+        let mut scene = self.project.read_scene_at(rel)?;
+        scene.add(&map.name, content, None);
+        scene.add_map_effects();
+        self.project.write_scene(&self.project.root.join(rel), &scene)
     }
 
     /// Makes a project of the sample, the first template, and opens it.
@@ -2291,7 +2407,7 @@ impl State {
             self.project.root.display()
         ));
         if default_character {
-            self.add_default_character();
+            self.add_default_character(DEFAULT_NAME, true);
         }
         // What a new project starts with is where its history starts.
         self.doc.clear_history();
@@ -2302,11 +2418,13 @@ impl State {
     pub fn save_as(&mut self, root: &Path, name: &str) -> Result<()> {
         let scene = self.doc.scene().clone();
         let edits = self.story.edits();
+        let times = self.doc.times.unsaved();
         if self.scripted {
             let mut copy = self.project.copy_to(root, name)?;
             write_scripts(&copy, &edits)?;
+            let wrong = crate::daytimes::write_all(&copy.root, &times);
             copy.save_scene(&scene)?;
-            self.saved_as(copy, scene);
+            self.saved_as(copy, scene, wrong);
             return Ok(());
         }
         // The copy can be large: the window waits for it with a bar.
@@ -2319,11 +2437,12 @@ impl State {
                 p.step(&root.display().to_string());
                 let mut copy = project.copy_to(&root, &name)?;
                 write_scripts(&copy, &edits)?;
+                let wrong = crate::daytimes::write_all(&copy.root, &times);
                 copy.save_scene(&scene)?;
-                Ok((copy, scene))
+                Ok((copy, scene, wrong))
             },
             |st: &mut State, result| match result {
-                Ok((copy, scene)) => st.saved_as(copy, scene),
+                Ok((copy, scene, wrong)) => st.saved_as(copy, scene, wrong),
                 Err(e) => st.log.error(format!("The copy could not be saved: {e:#}")),
             },
         );
@@ -2331,7 +2450,8 @@ impl State {
     }
 
     /// Goes on in the copy a Save as made.
-    fn saved_as(&mut self, copy: Project, scene: Scene) {
+    fn saved_as(&mut self, copy: Project, scene: Scene, wrong: Vec<String>) {
+        wrong.into_iter().for_each(|w| self.log.error(w));
         self.log
             .info(format!("Saved {} in {}", copy.file.name, copy.root.display()));
         let selected = self.doc.selected;
@@ -2388,22 +2508,22 @@ impl State {
         default_card(rk_core::Config::load().ok().as_ref(), self.packages.default_card())
     }
 
-    /// Imports the default card as Renkatsu-Chan and puts her in the
-    /// scene. Without the game and without Starter Content the project
-    /// starts with the key light alone.
-    fn add_default_character(&mut self) {
+    /// Imports the default card under a name, and puts her in the scene if
+    /// asked. Without the game and without Starter Content the project
+    /// starts without her.
+    fn add_default_character(&mut self, name: &str, place: bool) {
         let Some(card) = self.default_card() else {
             self.log.warn(format!(
-                "The project starts without {DEFAULT_NAME}: choose the Koikatsu folder or install Starter Content: \
+                "The project starts without {name}: choose the Koikatsu folder or install Starter Content: \
                  Characters, under Window, Packages"
             ));
             return;
         };
         let import = Import {
             path: card,
-            place: true,
+            place,
             ask: false,
-            name: Some(DEFAULT_NAME.to_owned()),
+            name: Some(name.to_owned()),
             first: true,
         };
         if self.scripted {
@@ -2416,7 +2536,8 @@ impl State {
 
     /// Starts the next import that waits, once no dialog is open.
     pub fn next_import(&mut self) {
-        if self.modal.is_some() || self.importing > 0 || self.imports.is_empty() || self.game.is_some() {
+        let none = self.imports.is_empty() && self.scenery.is_empty();
+        if self.modal.is_some() || self.importing > 0 || none || self.game.is_some() {
             return;
         }
         // The mods a card needs are worked out from the content, which a
@@ -2426,8 +2547,9 @@ impl State {
         if !self.scripted && !failed && self.games.ready(&mods).is_none() {
             return;
         }
-        if let Some(import) = self.imports.pop_front() {
-            self.begin_import(import);
+        match self.imports.pop_front() {
+            Some(import) => self.begin_import(import),
+            None => self.furnish(),
         }
     }
 
@@ -2587,7 +2709,11 @@ impl State {
             }
             return;
         }
-        let file = match self.project.import_card(&import.path, &title) {
+        let copied = match &import.name {
+            Some(name) => self.project.import_card_as(&import.path, name),
+            None => self.project.import_card(&import.path, &title),
+        };
+        let file = match copied {
             Ok(file) => file,
             Err(e) => {
                 self.log.error(format!("{title} could not be imported: {e:#}"));
@@ -2603,7 +2729,7 @@ impl State {
         self.asset = Some(file.clone());
         if import.place {
             self.add_card(file);
-        } else {
+        } else if !import.first {
             // A notice offers to put it in the scene.
             self.offered = Some((title.clone(), file, std::time::Instant::now()));
             self.show_folder(project::CHARACTERS);
@@ -2728,6 +2854,18 @@ impl State {
                 ..crate::live::Live::studio_view()
             });
         }
+    }
+
+    /// Selects one of the project's files in the Content panel, in the
+    /// folder it is in.
+    pub fn show_file(&mut self, file: PathBuf) {
+        let rel = file.to_string_lossy().replace('\\', "/");
+        if let Some((folder, _)) = rel.rsplit_once('/') {
+            self.open_folder(folder);
+        }
+        self.assets = vec![rel];
+        self.asset = Some(file);
+        self.show_content = true;
     }
 
     /// Brings the Content panel to the front on one of the project's
@@ -2999,8 +3137,15 @@ impl State {
         crate::templates::refresh();
         self.library.refresh(&self.project);
         self.animations.refresh(&self.project);
+        self.read_daytimes();
         if !self.project.is_none() && !self.project.root.join(&self.subfolder).is_dir() {
             self.subfolder = project::FOLDERS[self.folder.min(project::FOLDERS.len() - 1)].to_owned();
+        }
+    }
+
+    pub(crate) fn read_daytimes(&mut self) {
+        for wrong in self.daytimes.refresh(&self.project, &mut self.doc) {
+            self.log.warn(wrong);
         }
     }
 
@@ -3528,7 +3673,7 @@ impl State {
                 // The old map's pieces go with it; the new map lists its own.
                 self.doc.remove_pieces_now(object.id);
                 let id = object.id;
-                self.doc.edit(object, false);
+                self.doc.edit_scene(object, false);
                 id
             }
             None => {
@@ -3703,7 +3848,7 @@ mod tests {
         let cup = st.doc.add_in("Cup", Content::Item, None);
         let visible = |st: &State, id| st.doc.scene().get(id).unwrap().visible;
         // The cup was hidden before, and stays hidden.
-        st.doc.set_visible(cup, false);
+        st.doc.set_visible_many(&[cup], false);
         st.doc.selected = Some(anna);
         st.run(Command::Isolate);
         assert!(!visible(&st, bea) && !visible(&st, chair));
@@ -3869,7 +4014,7 @@ mod tests {
     fn editor(home: &Path) -> State {
         let mut st = State::new(Project::none(), Scene::new());
         st.scripted = true;
-        st.new_project(&home.join("P"), "P", 1).unwrap();
+        st.new_project(&home.join("P"), "P", 2).unwrap();
         st
     }
 
@@ -4678,7 +4823,7 @@ mod tests {
         );
         st.run(Command::Cut);
         assert_eq!(names(&st).len(), start.len() + 3);
-        assert_eq!(st.scene_clipboard.len(), 3);
+        assert_eq!(st.scene_clipboard.objects.len(), 3);
         // Focus asks the viewport for the selection.
         st.doc.selected = Some(camera);
         st.focus_pending = None;

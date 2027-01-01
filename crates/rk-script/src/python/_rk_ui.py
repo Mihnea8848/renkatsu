@@ -77,16 +77,44 @@ class Solid(Displayable):
         return {"is": "solid", "color": list(self.color)}, []
 
 
+class Plate(Displayable):
+    """A box for a background: it can have a line around it, a slant, a tail
+    as a speech bubble has, and dots that grow across it."""
+
+    def __init__(self, color, line=0, line_color="#000", radius=0, slant=0, tail=None, dots=None, dot_size=9,
+                 dot_angle=0, dot_range=(0.0, 1.0), shadow=None, **properties):
+        super(Plate, self).__init__(**properties)
+        self.plate = {"color": list(Color(color)), "line": float(line), "line_color": list(Color(line_color)),
+                      "radius": float(radius), "slant": float(slant)}
+        if tail is not None:
+            at, width, height, lean = tuple(tail) + (0,) * (4 - len(tail))
+            self.plate["tail"] = {"at": at, "width": float(width), "height": float(height), "lean": float(lean)}
+        if dots is not None:
+            start, end = dot_range
+            if start == end:
+                raise ValueError("The dots of a Plate need a range to grow in, not from %r to %r." % (start, end))
+            self.plate["dots"] = {"color": list(Color(dots)), "size": float(dot_size), "angle": float(dot_angle),
+                                  "from": start, "to": end}
+        if shadow is not None:
+            x, y, shade = shadow
+            self.plate["shadow"] = [float(x), float(y), list(Color(shade))]
+
+    def _kind(self, find, state):
+        return dict(self.plate, **{"is": "plate"}), []
+
+
 class Image(Displayable):
     """A picture file, `[prefix_]` in its name being the state."""
 
     def __init__(self, filename, **properties):
         super(Image, self).__init__(**properties)
         self.filename = filename
+        # Its `crop` and `fit`, from the transform around it.
+        self.part = {}
 
     def _kind(self, find, state):
         file = find([self.filename], state)
-        return {"is": "image", "file": file} if file else {"is": "null"}, []
+        return dict({"is": "image", "file": file}, **self.part) if file else {"is": "null"}, []
 
 
 class Borders(object):
@@ -177,10 +205,34 @@ class Transform(Displayable):
         return look_of(self.properties)
 
     def _kind(self, find, state):
-        return self._look(), [self.child] if self.child is not None else []
+        look, child = self._look(), self.child
+        part = part_of(self.properties)
+        if part and isinstance(child, Image):
+            child = Image(child.filename)
+            child.part = part
+            if look == PLAIN_LOOK:
+                return child._kind(find, state)
+        return look, [child] if child is not None else []
 
     def _style(self):
         return place_only(self.properties)
+
+
+FITS = {"contain": "contain", "scale-down": "contain", "scale-up": "cover", "cover": "cover", "fill": "fill"}
+PLAIN_LOOK = {"is": "transform", "alpha": 1.0, "zoom": [1.0, 1.0]}
+
+
+def part_of(properties):
+    """What part of a picture shows, and how it fills its space."""
+
+    out = {}
+    if properties.get("crop") is not None:
+        out["crop"] = [n if isinstance(n, float) else int(n) for n in properties["crop"]]
+    if properties.get("fit") is not None:
+        if properties["fit"] not in FITS:
+            raise ValueError("fit is one of %s, not %r." % (", ".join(FITS), properties["fit"]))
+        out["fit"] = FITS[properties["fit"]]
+    return out
 
 
 def look_of(properties):
@@ -1298,7 +1350,7 @@ globals().update(LATER_ACTIONS)
 
 STORE_NAMES = dict({
     name: globals()[name] for name in """
-        Null Solid Image Borders Frame Text Transform Color Fixed Composite Crop At DynamicDisplayable
+        Null Solid Plate Image Borders Frame Text Transform Color Fixed Composite Crop At DynamicDisplayable
         ConditionSwitch ShowingSwitch
         Action NullAction Return Jump Call Show ShowTransient Hide ToggleScreen Function If SelectedIf SensitiveIf
         InvertSelected Rollback RollForward Skip ShowMenu Preference RestartStatement Notify With AddToSet RemoveFromSet ToggleSetMembership

@@ -1661,7 +1661,7 @@ mod tests {
 
         // A blank project starts with the key light alone, in the scene
         // its template names, which is where the game starts.
-        st.new_project(&home.join("Empty"), "Empty", 1).unwrap();
+        st.new_project(&home.join("Empty"), "Empty", 2).unwrap();
         assert!(st.selector.is_none());
         let mut blank = Scene::new();
         blank.name = "Main".to_owned();
@@ -1672,7 +1672,7 @@ mod tests {
         assert!(!st.dirty());
         assert!(Project::exists(&home.join("Empty")));
         // A folder in use is refused, and the project stays open.
-        assert!(st.new_project(&home.join("Empty"), "Again", 1).is_err());
+        assert!(st.new_project(&home.join("Empty"), "Again", 2).is_err());
         assert_eq!(st.project.file.name, "Empty");
 
         // What is added to the scene is selected and waits for the camera.
@@ -1724,7 +1724,7 @@ mod tests {
         form.name = "  ".to_owned();
         assert!(!form.ready());
         // Without the default character it starts with the lights alone.
-        assert_eq!(crate::dialogs::ProjectForm::new(false, true).template, 1);
+        assert_eq!(crate::dialogs::ProjectForm::new(false, true).template, 2);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

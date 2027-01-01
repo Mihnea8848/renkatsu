@@ -25,7 +25,7 @@ mod own;
 pub use own::{read_statements, OwnProblem, OwnRead};
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -34,9 +34,12 @@ use std::thread::JoinHandle;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyCFunction, PyDict, PyList, PyModule, PyTuple};
 
-use crate::ast::{Arguments, ImageSpec, Loc, NodeId, NodeKind, ParamKind, Signature, UserStatement, Value};
+use crate::ast::{
+    Arguments, ImageSpec, Loc, NodeId, NodeKind, ParamKind, PickItem, PickTarget, Signature, UserStatement, Value,
+};
 use crate::ids::StmtId;
 use crate::lexer::PyExpr;
+use crate::place::Position;
 use crate::py::{rollback_error, stop_error, PyError, PyFailure, PyRuntime};
 use crate::save::{SaveFile, SaveMeta};
 use crate::screen::{Block, Item, ItemKind, UseTarget};
@@ -256,6 +259,14 @@ pub enum Reply {
     /// Goes forward again with the answer given here before a rollback
     /// (`roll_forward`). Without one, the same interaction comes again.
     RollForward,
+    /// Where the places on maps are now, as the developer moves them: those
+    /// that changed, None for one that lost its position. While `moving`, a
+    /// map that shows rows has them all on its picture. The interaction
+    /// comes again.
+    Places {
+        at: BTreeMap<String, Option<Position>>,
+        moving: bool,
+    },
     /// Makes a save of the story as it is now; [`Event::Saved`] brings it.
     /// The story then waits for another reply.
     Save,
@@ -277,6 +288,23 @@ pub enum LoadFallback {
     FailedLabel,
 }
 
+/// What the scenes' own hotspots say, by scene and by name.
+pub type Hotspots = BTreeMap<String, BTreeMap<String, Hotspot>>;
+
+/// A hotspot of a scene, as `pick` shows it where the script says no more.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Hotspot {
+    pub caption: String,
+    /// One of [`crate::pick::MARKS`].
+    pub mark: String,
+    /// None for the project's accent.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// One of [`crate::pick::HIGHLIGHTS`]. None for that of the project.
+    #[serde(default)]
+    pub highlight: Option<String>,
+}
+
 /// How a story runs, apart from its script.
 #[derive(Clone, Debug, Default)]
 pub struct StoryOptions {
@@ -289,6 +317,8 @@ pub struct StoryOptions {
     /// file's stem in lower case (`Scenes/Great hall.rkscene` is
     /// `great hall`). Other names are 2D images.
     pub scenes: BTreeSet<String>,
+    /// The hotspots of each scene, by their names in it.
+    pub hotspots: Hotspots,
     /// The label a new game starts at in place of `start`, as the studio
     /// does to play from one scene. The splash screen is left out then.
     pub from: Option<String>,
@@ -306,6 +336,25 @@ pub struct StoryOptions {
     /// own `define gui.accent_color` wins over it.
     pub theme: Option<String>,
     pub accent: Option<String>,
+    /// How things to pick are marked, one of [`crate::gui::MARKS`].
+    pub marks: Option<String>,
+    /// When they are outlined, as [`crate::gui::HIGHLIGHTS`] has it.
+    pub highlights: Option<[String; 2]>,
+    /// How that looks, one of [`crate::gui::HIGHLIGHT_LOOKS`], and what shows
+    /// of it behind other things, one of [`crate::gui::BEHIND`].
+    pub highlight_look: Option<String>,
+    pub highlight_behind: Option<String>,
+    /// How places on a map look, one of [`crate::gui::PLACES`].
+    pub places: Option<String>,
+    /// How large they are, in percent.
+    pub place_size: Option<u32>,
+    /// The time and the buttons that show while the player picks something:
+    /// how large they are, in percent, and whether the time is there.
+    pub hud_size: Option<u32>,
+    pub hud_clock: Option<bool>,
+    /// The game plays for its developer, in Renkatsu (`config.developer`):
+    /// what is missing is told on the screen too.
+    pub developer: bool,
     /// The game shows on a phone or another small touch screen
     /// (`renpy.variant("touch")`).
     pub small_touch: bool,
@@ -442,6 +491,9 @@ const STAGE_STATEMENTS: &[&str] = &[
     "door",
     "prop",
     "map time",
+    "daytime",
+    "weather",
+    "event",
     "timeline play",
     "timeline wait",
     "timeline loop",
@@ -630,6 +682,11 @@ fn interact(py: Python<'_>, interaction: Interaction, forward: &Bound<'_, PyAny>
                 }
                 Ok(Reply::Shown { part, whole }) => {
                     renpy.getattr("_text_shown")?.call1((part, whole))?;
+                    break;
+                }
+                Ok(Reply::Places { at, moving }) => {
+                    let told = serde_json::json!({ "at": at, "moving": moving }).to_string();
+                    py.import("_rk_place")?.getattr("_moved")?.call1((told,))?;
                     break;
                 }
                 Ok(Reply::RollForward) => match &roll_forward {
@@ -939,6 +996,20 @@ pub(crate) fn host_module(py: Python<'_>) -> PyResult<()> {
             },
         )?,
     )?;
+    module.add("credits", crate::icons::CREDITS)?;
+    module.add("icons", crate::icons::icons().collect::<Vec<_>>())?;
+    module.add(
+        "is_builtin",
+        PyCFunction::new_closure(
+            py,
+            Some(c"is_builtin"),
+            None,
+            |args: &Bound<'_, PyTuple>, _| -> PyResult<bool> {
+                let file: String = args.get_item(0)?.extract()?;
+                Ok(crate::gui::picture(&file).is_some())
+            },
+        )?,
+    )?;
     module.add(
         "has_label",
         PyCFunction::new_closure(
@@ -1136,8 +1207,9 @@ fn statement_name(kind: &NodeKind) -> String {
         NodeKind::Menu {
             arguments: Some(given), ..
         } if on_the_page(given) => "menu-nvl",
-        NodeKind::Menu { items, .. } if items.iter().any(|i| i.block.is_none()) => "menu-with-caption",
+        NodeKind::Menu { has_caption: true, .. } => "menu-with-caption",
         NodeKind::Menu { .. } => "menu",
+        NodeKind::Pick { .. } => "pick",
         NodeKind::Label { .. } => "label",
         NodeKind::Python { .. } | NodeKind::EarlyPython { .. } => "python",
         NodeKind::If { .. } => "if",
@@ -1186,6 +1258,7 @@ fn ahead(script: &Script, at: &StmtId, count: usize) -> Vec<(String, Option<Stri
             | NodeKind::Menu { .. }
             | NodeKind::If { .. }
             | NodeKind::While { .. } => None,
+            NodeKind::User(u) if u.name == ["map", "open"] => None,
             _ => node.next,
         };
     }
@@ -1227,6 +1300,17 @@ impl Runner {
         let persistent = options.persistent.as_ref().map(|p| p.to_string_lossy().into_owned());
         let saves = options.saves.as_ref().map(|p| p.to_string_lossy().into_owned());
         let scenes: Vec<String> = options.scenes.iter().cloned().collect();
+        type Spot = (String, String, Option<String>, Option<String>);
+        let of_scene = |spots: &BTreeMap<String, Hotspot>| -> BTreeMap<String, Spot> {
+            let spot = |(name, h): (&String, &Hotspot)| {
+                (
+                    name.to_lowercase(),
+                    (h.caption.clone(), h.mark.clone(), h.color.clone(), h.highlight.clone()),
+                )
+            };
+            spots.iter().map(spot).collect()
+        };
+        let hotspots: BTreeMap<String, _> = options.hotspots.iter().map(|(s, h)| (s.clone(), of_scene(h))).collect();
         let builtin = builtin_script();
         let scripts: Vec<String> = [&self.script.files, &builtin.files]
             .into_iter()
@@ -1234,7 +1318,21 @@ impl Runner {
             .map(|f| f.source.to_string())
             .collect();
         let root = options.root.as_ref().map(|p| p.to_string_lossy().into_owned());
-        let (theme, accent, touch) = (options.theme.clone(), options.accent.clone(), options.small_touch);
+        let look = [
+            &options.theme,
+            &options.accent,
+            &options.marks,
+            &options.places,
+            &options.highlight_look,
+            &options.highlight_behind,
+        ];
+        let look = look.map(Clone::clone);
+        let highlights = options.highlights.clone();
+        let highlights = highlights.unwrap_or_else(|| crate::gui::HIGHLIGHTS.map(str::to_owned));
+        let sizes = [options.place_size, options.hud_size].map(|size| size.unwrap_or(100));
+        let clock = options.hud_clock.unwrap_or(true);
+        let developer = options.developer;
+        let touch = options.small_touch;
         let (speed, volumes) = (options.text_speed, options.volumes);
         let (name, version) = (options.name.clone(), options.version.clone());
         let fullscreen = options.window.then_some(options.fullscreen);
@@ -1246,11 +1344,15 @@ impl Runner {
             .and_then(|()| self.renpy_call("_set_project", vec![root.clone()]))
             .and_then(|()| self.renpy_call("_load_persistent", vec![persistent]))
             .and_then(|()| self.renpy_call("_set_saves", vec![saves]))
-            .and_then(|()| self.renpy_call_with("_set_scenes", |py| PyTuple::new(py, [scenes])))
+            .and_then(|()| self.renpy_call_with("_set_scenes", |py| (scenes, hotspots).into_pyobject(py)))
             .and_then(|()| self.renpy_call_with("_set_scripts", |py| PyTuple::new(py, [scripts])))
             .and_then(|()| {
                 self.renpy_call_with("_setup", |py| {
-                    (root, theme, accent, touch, speed, volumes, name, version, fullscreen).into_pyobject(py)
+                    (
+                        root, look, highlights, sizes, clock, developer, touch, speed, volumes, name, version,
+                        fullscreen,
+                    )
+                        .into_pyobject(py)
                 })
             })
             .and_then(|()| self.builtin())
@@ -1481,6 +1583,7 @@ impl Runner {
         })
         .ok();
         self.defaults(false)?;
+        self.renpy_call("_check_declared", vec![])?;
         self.renpy_call("_keep_preferences", vec![])?;
         let told = self.tell("after_load_callbacks", current, Some(current))?;
         let current = told.unwrap_or(current);
@@ -1499,6 +1602,7 @@ impl Runner {
         let script = self.script.clone();
         self.renpy_call("_stage_ensure", vec![])?;
         self.defaults(true)?;
+        self.renpy_call("_check_declared", vec![])?;
         if let Some((file, line)) = self.from_line.clone() {
             return self.start_at(&file, line);
         }
@@ -1668,7 +1772,17 @@ impl Runner {
             passed.insert(at);
             let Some(planned) = way.next(at) else { return Ok(()) };
             let enters = match &script.ast.get(at).kind {
-                NodeKind::Menu { .. } => {
+                NodeKind::Menu { .. } | NodeKind::Pick { .. } => {
+                    // The label of a button returns to the `pick`.
+                    if let NodeKind::Label { name, .. } = &script.ast.get(planned).kind {
+                        if crate::hud::calls(&script.ast, name) {
+                            self.call(planned, Some(at), None, at)?;
+                        }
+                    }
+                    at = planned;
+                    continue;
+                }
+                NodeKind::User(u) if u.name == ["map", "open"] => {
                     at = planned;
                     continue;
                 }
@@ -1692,6 +1806,12 @@ impl Runner {
                         self.renpy_call0("_pop_dynamic", at)?;
                     }
                 }
+                at = planned;
+                continue;
+            }
+            if let (true, Some(first)) = (self.stack.len() > depth, told) {
+                // Another statement called a label, as `clock advance` may.
+                self.pass_call(first, depth)?;
                 at = planned;
                 continue;
             }
@@ -1741,7 +1861,16 @@ impl Runner {
                 }
                 Ok(None)
             }
-            Err(PyError::Stop | PyError::Call { .. } | PyError::Rollback { .. }) => Ok(None),
+            Err(PyError::Call {
+                label, args, kwargs, ..
+            }) => {
+                let Some(label) = self.script.label(&label) else {
+                    return Ok(None);
+                };
+                self.call(label, self.script.ast.get(at).next, Some((args, kwargs)), at)?;
+                Ok(Some(label))
+            }
+            Err(PyError::Stop | PyError::Rollback { .. }) => Ok(None),
         }
     }
 
@@ -1853,9 +1982,14 @@ impl Runner {
         })
     }
 
+    /// A label, or a statement by its id. One that an update changed gives
+    /// the label it was under.
     fn lookup(&self, label: &str, at: NodeId) -> Result<NodeId, PyError> {
+        let id = StmtId::new(label);
         self.script
             .label(label)
+            .or_else(|| self.script.node(&id))
+            .or_else(|| self.script.label(id.label()?))
             .ok_or_else(|| failure_at(&self.script, at, format!("could not find label '{label}'.")))
     }
 
@@ -2062,6 +2196,32 @@ impl Runner {
         self.rt.with(&loc.file, loc.line, |py| {
             let fields = self.value_to_py(py, fields)?;
             self.rt.renpy(py)?.getattr("_run_stage")?.call1((name, fields))?;
+            Ok(())
+        })
+    }
+
+    fn clock_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, &crate::clock::asked_later(fields))?;
+            self.rt.renpy(py)?.getattr("_clock_statement")?.call1((name, fields))?;
+            Ok(())
+        })
+    }
+
+    /// Gives whether the statement runs again, as `map open` does after a
+    /// place refused.
+    fn place_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<bool, PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, &crate::place::asked_later(fields))?;
+            let again = self.rt.renpy(py)?.getattr("_place_statement")?.call1((name, fields))?;
+            again.extract()
+        })
+    }
+
+    fn hud_statement(&self, name: &str, fields: &Value, loc: &Loc) -> Result<(), PyError> {
+        self.rt.with(&loc.file, loc.line, |py| {
+            let fields = self.value_to_py(py, &crate::place::asked_later(fields))?;
+            self.rt.renpy(py)?.getattr("_hud_statement")?.call1((name, fields))?;
             Ok(())
         })
     }
@@ -2326,6 +2486,10 @@ impl Runner {
                 self.shows_with(with.as_ref())?;
                 self.menu(id, items, set.as_ref(), arguments.as_ref(), next)
             }
+            NodeKind::Pick { items } => {
+                let chosen = self.pick(id, items)?;
+                Ok(chosen.and_then(|i| items[i].block.first().copied()).or(next))
+            }
             NodeKind::Define {
                 store,
                 name,
@@ -2387,6 +2551,14 @@ impl Runner {
                     self.window_statement(&name, &user.parsed, loc)?;
                 } else if name == "actor" {
                     self.declare_actor(user, loc)?;
+                } else if user.name[0] == "clock" {
+                    self.clock_statement(&name, &user.parsed, loc)?;
+                } else if matches!(name.as_str(), "map" | "map open" | "place" | "place here") {
+                    if self.place_statement(&name, &user.parsed, loc)? {
+                        return Ok(Some(id));
+                    }
+                } else if user.name[0] == "hud" {
+                    self.hud_statement(&name, &user.parsed, loc)?;
                 } else if STAGE_STATEMENTS.contains(&name.as_str()) {
                     self.stage_statement(&name, &user.parsed, loc)?;
                 } else {
@@ -2661,6 +2833,34 @@ impl Runner {
         Ok(match chosen {
             Some(i) => items[i].block.as_ref().and_then(|b| b.first().copied()).or(next),
             None => next,
+        })
+    }
+
+    /// Which of the items the player picks.
+    fn pick(&self, id: NodeId, items: &[PickItem]) -> Result<Option<usize>, PyError> {
+        let loc = &self.script.ast.get(id).loc;
+        let mut open = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            if item.condition.as_ref().map_or(Ok(true), |c| self.rt.eval_bool(c))? {
+                open.push((i, item));
+            }
+        }
+        self.rt.with(&loc.file, loc.line, |py| {
+            let value = |e: Option<&PyExpr>| e.map(|e| self.rt.eval_in(py, e)).transpose();
+            let list = PyList::empty(py);
+            for (i, item) in open {
+                let (tag, name) = match &item.target {
+                    PickTarget::Tag(tag) => (Some(&tag.text), None),
+                    PickTarget::Name(name) => (None, Some(name)),
+                };
+                let caption = value(item.caption.as_ref())?;
+                let area = value(item.area.as_ref())?;
+                list.append((i, tag, value(name)?, caption, &item.mark, &item.highlight, area))?;
+            }
+            PyModule::import(py, "_rk_pick")?
+                .getattr("statement")?
+                .call1((list,))?
+                .extract()
         })
     }
 }

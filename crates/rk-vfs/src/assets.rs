@@ -19,6 +19,9 @@ pub struct AssetFile {
     pub cab: String,
     pub vpath: String,
     pub sf: SerializedFile,
+    /// The same when the bundle is closed and opened again, and never that
+    /// of another file.
+    id: usize,
     container: Arc<Bundle>,
     /// Where the bundle is, for the files stored beside it.
     loc: BundleLoc,
@@ -81,15 +84,8 @@ impl ObjRef {
     }
     /// Identity usable as a cache key.
     pub fn key(&self) -> (usize, i64) {
-        (Arc::as_ptr(&self.file) as usize, self.info.path_id)
+        (self.file.id, self.info.path_id)
     }
-}
-
-/// The file is kept so that its address, part of the key, is not given to
-/// another.
-struct Shared {
-    _file: Weak<AssetFile>,
-    made: Weak<dyn Any + Send + Sync>,
 }
 
 /// Virtual path plus the mod it comes from (`None` for the game).
@@ -105,6 +101,9 @@ const IDLE: usize = 512 << 20;
 struct Loaded {
     bundles: HashMap<BundleKey, (Arc<LoadedBundle>, usize, u64)>,
     asked: u64,
+    /// Every bundle opened so far, the closed ones too: its number, and what
+    /// whoever opens it holds, so that two threads open it once.
+    known: HashMap<BundleKey, (usize, Arc<Mutex<()>>)>,
 }
 
 impl Loaded {
@@ -113,6 +112,14 @@ impl Loaded {
         let (bundle, _, last) = self.bundles.get_mut(key)?;
         *last = self.asked;
         Some(bundle.clone())
+    }
+
+    fn number(&mut self, key: &BundleKey) -> (usize, Arc<Mutex<()>>) {
+        let next = self.known.len();
+        self.known
+            .entry(key.clone())
+            .or_insert_with(|| (next, Default::default()))
+            .clone()
     }
 
     fn insert(&mut self, key: BundleKey, bundle: Arc<LoadedBundle>) {
@@ -149,11 +156,14 @@ pub struct Assets {
     pub index: Arc<Index>,
     loaded: Mutex<Loaded>,
     by_cab: Mutex<HashMap<String, Arc<AssetFile>>>,
+    /// Where each file opened so far is, by its lowercase CAB name. The
+    /// index only has those of the game.
+    places: Mutex<HashMap<String, (String, BundleLoc)>>,
     /// The shaders' names read so far. A shader is parsed whole to read its
     /// name, and a map asks for one with every object.
     shader_names: Mutex<HashMap<(String, i64), Option<String>>>,
     /// What characters made of an object and still use, for the others.
-    shared: Mutex<HashMap<(usize, i64), Shared>>,
+    shared: Mutex<HashMap<(usize, i64), Weak<dyn Any + Send + Sync>>>,
     /// MaterialEditor shaders looked up so far, by name.
     me_shaders: Mutex<HashMap<String, Option<MeShaderInfo>>>,
     /// Shaders in MaterialEditor's own embedded bundles, read once.
@@ -269,6 +279,7 @@ impl Assets {
             index,
             loaded: Default::default(),
             by_cab: Default::default(),
+            places: Default::default(),
             shader_names: Default::default(),
             shared: Default::default(),
             me_shaders: Default::default(),
@@ -279,6 +290,11 @@ impl Assets {
 
     fn open(&self, vpath: &str, loc: &BundleLoc) -> Result<Arc<LoadedBundle>> {
         let key = (vpath.to_string(), loc.mod_idx);
+        if let Some(b) = self.loaded.lock().get(&key) {
+            return Ok(b);
+        }
+        let (id, opening) = self.loaded.lock().number(&key);
+        let _opening = opening.lock();
         if let Some(b) = self.loaded.lock().get(&key) {
             return Ok(b);
         }
@@ -308,6 +324,7 @@ impl Assets {
                 cab: n.path.to_lowercase(),
                 vpath: vpath.to_string(),
                 sf,
+                id: (id << 16) + files.len(),
                 container: bundle.clone(),
                 loc: loc.clone(),
             }));
@@ -336,6 +353,13 @@ impl Assets {
             names,
             texts: OnceLock::new(),
         });
+        let mut places = self.places.lock();
+        for f in &lb.files {
+            places
+                .entry(f.cab.clone())
+                .or_insert_with(|| (vpath.to_string(), loc.clone()));
+        }
+        drop(places);
         let mut cabs = self.by_cab.lock();
         for f in &lb.files {
             cabs.entry(f.cab.clone()).or_insert_with(|| f.clone());
@@ -345,12 +369,12 @@ impl Assets {
         // Characters that still use something of a file find it there.
         let used: HashSet<usize> = {
             let shared = self.shared.lock();
-            let alive = shared.iter().filter(|(_, s)| s.made.strong_count() > 0);
+            let alive = shared.iter().filter(|(_, made)| made.strong_count() > 0);
             alive.map(|((file, _), _)| *file).collect()
         };
         // Held here and in `by_cab` alone.
         let idle = |b: &Arc<LoadedBundle>| {
-            let free = |f: &Arc<AssetFile>| Arc::strong_count(f) <= 2 && !used.contains(&(Arc::as_ptr(f) as usize));
+            let free = |f: &Arc<AssetFile>| Arc::strong_count(f) <= 2 && !used.contains(&f.id);
             Arc::strong_count(b) == 1 && b.files.iter().all(free)
         };
         let gone = loaded.trim(IDLE, idle);
@@ -436,8 +460,11 @@ impl Assets {
             match known {
                 Some(f) => f,
                 None => {
-                    let vpath = self.index.cabs.get(&cab)?.clone();
-                    let opened = self.bundles(&vpath);
+                    let place = self.places.lock().get(&cab).cloned();
+                    let opened = match place {
+                        Some((vpath, loc)) => vec![self.open(&vpath, &loc).ok()?],
+                        None => self.bundles(self.index.cabs.get(&cab)?),
+                    };
                     let found = self.by_cab.lock().get(&cab).cloned();
                     found.or_else(|| opened.iter().flat_map(|b| &b.files).find(|f| f.cab == cab).cloned())?
                 }
@@ -465,7 +492,8 @@ impl Assets {
     /// What `make` makes of an object, made once for everyone who uses it at
     /// the same time.
     pub fn shared<T: Any + Send + Sync>(&self, obj: &ObjRef, make: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
-        let find = |shared: &HashMap<(usize, i64), Shared>| shared.get(&obj.key())?.made.upgrade()?.downcast().ok();
+        let find =
+            |shared: &HashMap<_, Weak<dyn Any + Send + Sync>>| shared.get(&obj.key())?.upgrade()?.downcast().ok();
         if let Some(found) = find(&self.shared.lock()) {
             return Ok(found);
         }
@@ -474,13 +502,9 @@ impl Assets {
         if let Some(found) = find(&shared) {
             return Ok(found);
         }
-        shared.retain(|_, s| s.made.strong_count() > 0);
+        shared.retain(|_, made| made.strong_count() > 0);
         let any: Arc<dyn Any + Send + Sync> = made.clone();
-        let entry = Shared {
-            _file: Arc::downgrade(&obj.file),
-            made: Arc::downgrade(&any),
-        };
-        shared.insert(obj.key(), entry);
+        shared.insert(obj.key(), Arc::downgrade(&any));
         Ok(made)
     }
 
@@ -864,6 +888,16 @@ mod tests {
         assert_eq!(gone.iter().map(|b| b.vpath.as_str()).collect::<Vec<_>>(), ["b"]);
         assert!(loaded.trim(60, |b| b.vpath != "used").is_empty());
         assert_eq!(loaded.bundles.len(), 4);
+    }
+
+    #[test]
+    fn a_bundle_has_the_same_number_when_it_is_opened_again() {
+        let mut loaded = Loaded::default();
+        let key = |name: &str| (name.to_owned(), None);
+        let a = loaded.number(&key("a")).0;
+        assert_ne!(loaded.number(&key("b")).0, a);
+        loaded.bundles.clear();
+        assert_eq!(loaded.number(&key("a")).0, a);
     }
 
     #[test]

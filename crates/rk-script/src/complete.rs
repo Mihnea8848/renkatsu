@@ -6,6 +6,10 @@
 //! it fits. As the colours do, it reads the text by itself, up to the
 //! cursor.
 
+mod clock;
+mod pick;
+mod place;
+
 use std::collections::BTreeSet;
 
 use crate::highlight::{rows, Reads, CLAUSES};
@@ -59,7 +63,11 @@ pub enum Offered {
     Prop,
     Marker,
     Place,
+    Map,
+    Icon,
     Card,
+    /// A time or a day of the clock.
+    Time,
 }
 
 #[derive(Clone, Debug)]
@@ -835,6 +843,11 @@ impl<'a> Collect<'a> {
             }
             ("renkatsu.light", _) if first => self.quoted(&project.lights, Offered::Light, open),
             ("renkatsu.light_group", _) if first => self.quoted(&project.light_groups, Offered::Light, open),
+            ("renkatsu.daytime", _) if first => self.daytimes(open),
+            ("renkatsu.place_here", _) if first => self.quoted(&project.places, Offered::Place, open),
+            ("renkatsu.map_open", _) if first => self.quoted(&project.maps, Offered::Map, open),
+            ("renkatsu.weather", _) if first => self.quoted(&project.weathers, Offered::Time, open),
+            ("renkatsu.event", _) if first => self.quoted(&project.events, Offered::Time, open),
             ("renkatsu.door", _) if first => self.quoted(&project.doors, Offered::Door, open),
             ("renkatsu.prop", _) if first => self.quoted(&project.props, Offered::Prop, open),
             ("renkatsu.timeline.play", _) if first || matches!(frame.parameter, "marker" | "to") => {
@@ -1009,6 +1022,7 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
     let mut eager = false;
     let mut whole = false;
     let after = source[at..].chars().next();
+    let of_clock = clock::block(&above);
     let inside = |word: &str| above.iter().any(|l| first_word(l) == word);
     let python = world.registry.is_python()
         || reads == Some(Reads::Python)
@@ -1081,6 +1095,10 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
             match cut.frames.last() {
                 Some(frame) => c.argument(frame, &close),
                 None if above.iter().any(|l| is_movement(l)) => c.picture_files(&close),
+                None if cut.words.is_empty() && pick::is_item(&above) => c.pick_names(Some(&close)),
+                None if of_clock.is_some() => {
+                    c.clock_names(of_clock.unwrap_or_default(), &cut.words, Some(&close));
+                }
                 None if entry.is_some() => match cut.words.first() {
                     Some(&"card") => c.quoted(&world.project.cards, Offered::Card, Some(&close)),
                     Some(&"pose") => c.quoted(&world.project.poses, Offered::Pose, Some(&close)),
@@ -1154,6 +1172,10 @@ pub fn complete(source: &str, at: usize, world: &World<'_>, asked: bool) -> Opti
         c.parts(find(Kind::Statement, "actor"), &[]);
     } else if moves && !cut.equals {
         eager = c.movement(&cut, &text[from..]);
+    } else if pick::is_item(&above) {
+        eager = c.pick_item(source, at, &cut.words);
+    } else if let Some(statement) = of_clock {
+        eager = c.clock_line(source, at, statement, &cut.words);
     } else if begun {
         c.given(&[Gives::Character], 0);
         begin(&mut c, "");
@@ -1240,11 +1262,20 @@ fn statement_is_whole(statement: &str, words: &[&str], world: &World<'_>) -> boo
     if world.registry.own_named(statement).is_some() {
         return true;
     }
+    if matches!(statement, "place" | "hud button")
+        && matches!(
+            before,
+            "map" | "zoom" | "icon" | "locked" | "refuse" | "hidden" | "jump" | "call" | "key" | "if"
+        )
+    {
+        return false;
+    }
     let least = match statement {
         // Someone who speaks may have an expression.
         "" if words.first().is_some_and(|w| world.names.tag_of(w).is_some()) => 1,
         "" => usize::MAX,
-        "stop music" | "stop sound" | "timeline wait" | "timeline stop" | "init" | "python" => 0,
+        "stop music" | "stop sound" | "timeline wait" | "timeline stop" | "clock advance" | "clock next day"
+        | "init" | "python" => 0,
         "play" | "queue" | "pose" | "animate" | "door" | "prop" | "light" => 2,
         "clothes" | "face" | "look" => 3,
         _ => 1,
@@ -1326,12 +1357,20 @@ fn in_quotes(c: &mut Collect<'_>, statement: &str, words: &[&str], open: Option<
         ("shot", 0) => c.quoted(&project.cameras, Offered::Camera, open),
         ("light", 0) => c.quoted(&project.lights, Offered::Light, open),
         ("light", 1) if before == "group" => c.quoted(&project.light_groups, Offered::Light, open),
+        ("daytime", 0) => c.daytimes(open),
+        ("weather", 0) => c.quoted(&project.weathers, Offered::Time, open),
+        ("event", 0) => c.quoted(&project.events, Offered::Time, open),
         ("door", 0) => c.quoted(&project.doors, Offered::Door, open),
         ("prop", 0) => c.quoted(&project.props, Offered::Prop, open),
         ("timeline play" | "timeline loop" | "timeline seek" | "timeline wait", 0) => {
             c.quoted(&project.markers, Offered::Marker, open);
         }
         ("timeline play", _) if before == "to" => c.quoted(&project.markers, Offered::Marker, open),
+        ("clock set", _) => c.clock_names(statement, words, open),
+        ("place here", 0) => c.quoted(&project.places, Offered::Place, open),
+        ("map open", 0) => c.quoted(&project.maps, Offered::Map, open),
+        ("map", 1) => c.quoted(project.pictures.as_ref().unwrap_or(&none), Offered::Picture, open),
+        ("place" | "hud button", _) => c.place_names(before, open),
         _ => {}
     }
 }
@@ -1435,6 +1474,25 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
         },
         "door" if count == 1 => c.words(&["open", "close"], entry),
         "prop" if count == 1 => c.words(&["show", "hide", "move"], entry),
+        s if s.starts_with("clock ") => return c.clock_clause(s, words),
+        "daytime" if count == 0 => {
+            c.daytimes(None);
+            c.words(&["off"], entry);
+        }
+        "weather" | "event" if count == 0 => {
+            let project = c.world.project;
+            let names = if statement == "weather" {
+                &project.weathers
+            } else {
+                &project.events
+            };
+            c.quoted(names, Offered::Time, None);
+            c.words(&["off"], entry);
+        }
+        "daytime" | "weather" | "event" => c.words(&["over"], entry),
+        "map" => in_quotes(c, statement, words, None),
+        "map open" if count == 1 => c.words(&["noclose"], entry),
+        "place" | "hud button" => return c.place_clause(source, at, statement, words),
         "map time" if count == 0 => c.words(&["day", "evening", "night"], entry),
         "style" | "init" | "python" | "stop music" | "stop sound" | "stop" => c.parts(entry, words),
         // What the game's settings are called; other names are new.
@@ -1445,7 +1503,7 @@ fn clause(c: &mut Collect<'_>, source: &str, at: usize, statement: &str, words: 
                 c.inside(&chain[start..]);
             }
         }
-        "label" | "define" | "default" | "screen" | "transform" | "image" | "actor" | "menu" => {}
+        "label" | "define" | "default" | "screen" | "transform" | "image" | "actor" | "menu" | "pick" => {}
         // A number is what each of these takes.
         "face" if count.is_multiple_of(2) => return false,
         _ => {
@@ -1691,8 +1749,66 @@ label gate(open=True):
             pictures: Some(set(&["images/bg street.webp", "images/moon.png"])),
             spots: set(&["Door", "Desk"]),
             cards: set(&["Characters/Rin.png"]),
+            times: set(&["Noon", "Night"]),
+            daytimes: set(&["night", "Storm"]),
+            weathers: set(&["Rain", "Snow"]),
+            events: set(&["Blackout"]),
+            days: set(&["Monday", "Sunday"]),
+            places: set(&["Lake", "School"]),
+            maps: set(&["town", "world"]),
             ..ProjectNames::default()
         }
+    }
+
+    #[test]
+    fn a_map_and_its_places_have_their_words() {
+        let own = |line: &str| format!("    {line}");
+        check(&own("place |"), "here", "place here |");
+        check(&own("place here |"), "Lake, School", "place here \"Lake\"|");
+        check(&own("map |"), "open, time", "map open |");
+        check(&own("map open \"w|"), "world", "map open \"world\"|");
+        check(&own("map open \"town\" |"), "noclose", "map open \"town\" noclose|");
+        check(
+            &own("map \"town\" \"moo|"),
+            "images/moon.png",
+            "map \"town\" \"images/moon.png\"|",
+        );
+        let button = |line: &str| own(&format!("hud button \"Bag\" {line}"));
+        check(&own("hud |"), "button, hide, show", "hud button |");
+        check(&button("map \"t|"), "town", "hud button \"Bag\" map \"town\"|");
+        check(&button("icon \"scho|"), "school", "hud button \"Bag\" icon \"school\"|");
+        check(&button("call ga|"), "gate", "hud button \"Bag\" call gate|");
+        check(&button("call gate k|"), "key", "hud button \"Bag\" call gate key|");
+        check(&button("call gate j|"), "", "");
+        let place = |line: &str| own(&format!("place \"Gate\" {line}"));
+        check(&place("|"), "at, badge, color, hidden", "place \"Gate\" at|");
+        check(&place("map |"), "town, world", "place \"Gate\" map \"town\"|");
+        check(&place("map \"town\" m|"), "", "");
+        check(&place("icon \"scho|"), "school", "place \"Gate\" icon \"school\"|");
+        check(
+            &place("icon \"moon|"),
+            "images/moon.png",
+            "place \"Gate\" icon \"images/moon.png\"|",
+        );
+        check(&place("jump ga|"), "gate", "place \"Gate\" jump gate|");
+        check(&place("hidden |"), "if", "place \"Gate\" hidden if|");
+        check(
+            &place("jump gate if poi|"),
+            "points",
+            "place \"Gate\" jump gate if points|",
+        );
+        check(&place("refuse |"), "m, r", "place \"Gate\" refuse m|");
+        check(
+            &place("if points badge i|"),
+            "icon, if, images/bg street.webp, images/moon.png",
+            "place \"Gate\" if points badge icon|",
+        );
+        check(&place("at (1, |"), "", "");
+        check(
+            &own("$ renkatsu.map_open(\"t|"),
+            "town",
+            "$ renkatsu.map_open(\"town\"|",
+        );
     }
 
     /// What is offered at `|` in lines after the story: the first few, and
@@ -1788,6 +1904,23 @@ label gate(open=True):
             "animate rin \"Walk cycle\"|",
         );
         check(&own("look rin at |"), "camera, rin", "look rin at camera|");
+        let item = |s: &str| own(&format!("pick:\n        {s}"));
+        check(&item("ri|"), "rin", "rin|");
+        check(&item("\"d|"), "Desk, Door", "\"Desk\"|");
+        check(&item("rin |"), "area, caption, highlight, if", "rin area|");
+        check(
+            &item("rin highlight |"),
+            "always, hover, never",
+            "rin highlight always|",
+        );
+        check(
+            &item("\"Desk\" caption \"Work\" m|"),
+            "mark",
+            "\"Desk\" caption \"Work\" mark|",
+        );
+        check(&item("rin mark |"), "exit, look, none, talk", "rin mark exit|");
+        check(&item("rin if poi|"), "points", "rin if points|");
+        assert_eq!(offered(&item("|"), true).0, "Desk, Door, flower, rin");
         check(&own("clothes rin to|"), "top", "clothes rin top|");
         check(&own("clothes rin top |"), "half, off, on", "clothes rin top half|");
         check(
@@ -1801,6 +1934,48 @@ label gate(open=True):
             "close, open",
             "door \"Front door\" close|",
         );
+        check(&own("clock n|"), "next day", "clock next day|");
+        check(&own("daytime |"), "Night, Noon, off, Storm", "daytime \"Night\"|");
+        check(&own("daytime \"st|"), "Storm", "daytime \"Storm\"|");
+        check(&own("daytime \"Storm\" |"), "over", "daytime \"Storm\" over|");
+        check(&own("daytime off |"), "over", "daytime off over|");
+        check(&own("daytime off over |"), "", "");
+        check(&own("weather |"), "off, Rain, Snow", "weather off|");
+        check(&own("weather \"sn|"), "Snow", "weather \"Snow\"|");
+        check(&own("event \"Blackout\" |"), "over", "event \"Blackout\" over|");
+        check(
+            &own("$ renkatsu.event(\"b|"),
+            "Blackout",
+            "$ renkatsu.event(\"Blackout\"|",
+        );
+        check(
+            &own("$ renkatsu.daytime(\"st|"),
+            "Storm",
+            "$ renkatsu.daytime(\"Storm\"|",
+        );
+        check(&own("clock set |"), "Night, Noon, day", "clock set \"Night\"|");
+        check(&own("clock set \"noo|"), "Noon", "clock set \"Noon\"|");
+        check(&own("clock set \"Noon\" |"), "day", "clock set \"Noon\" day|");
+        check(&own("clock schedule |"), "rin", "clock schedule rin|");
+        check(
+            &own("clock slots \"A\" |"),
+            "day, evening, from, night",
+            "clock slots \"A\" day|",
+        );
+        check(
+            &own("clock slots \"A\" from 6:00 |"),
+            "day, evening, night",
+            "clock slots \"A\" from 6:00 day|",
+        );
+        check(&own("clock advance 2 |"), "hours, minutes", "clock advance 2 hours|");
+        let row = |line: &str| own(&format!("clock schedule rin:\n        {line}"));
+        check(&row("|"), "any, Night, Noon", "any|");
+        check(&row("any \"cl|"), "classroom", "any \"classroom\"|");
+        check(&row("8:00 t|"), "to", "8:00 to|");
+        check(&row("8:00 to 9:30 \"cl|"), "classroom", "8:00 to 9:30 \"classroom\"|");
+        check(&row("8:00 to 9:30 \"A\" o|"), "on", "8:00 to 9:30 \"A\" on|");
+        check(&row("any \"A\" o|"), "on", "any \"A\" on|");
+        check(&row("any \"A\" on \"s|"), "Sunday", "any \"A\" on \"Sunday\"|");
         check(&own("timeline |"), "loop, play, seek, stop", "timeline loop |");
         check(
             &own("timeline play \"Kiss\" to |"),
@@ -1886,7 +2061,11 @@ label gate(open=True):
         }
         // A screen has no movement, and does not offer it.
         check("screen s():\n    text \"a\" blu|", "", "");
-        check("screen s():\n    text \"a\" zo|", "zoom, zorder", "text \"a\" zoom |");
+        check(
+            "screen s():\n    text \"a\" zo|",
+            "zoom, zorder, hover_zoom",
+            "text \"a\" zoom |",
+        );
     }
 
     #[test]

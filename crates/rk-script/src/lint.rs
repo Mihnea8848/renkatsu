@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Ast, ImageSpec, NodeKind, UserStatement, Value};
+use crate::ast::{Ast, ImageSpec, NodeKind, PickItem, PickTarget, UserStatement, Value};
 use crate::atl::{Atl, Step};
 use crate::help::closest;
 use crate::lexer::PyExpr;
@@ -35,6 +35,20 @@ pub struct ProjectNames {
     pub animations: BTreeSet<String>,
     /// Where someone can stand: what `spot` takes.
     pub spots: BTreeSet<String>,
+    /// The clock's times and days, which the script itself names
+    /// (Script::clock_names).
+    pub times: BTreeSet<String>,
+    /// Those that the project or a scene has changes for, the clock's or
+    /// not: `daytime` takes both.
+    pub daytimes: BTreeSet<String>,
+    /// What `weather` and `event` take.
+    pub weathers: BTreeSet<String>,
+    pub events: BTreeSet<String>,
+    pub days: BTreeSet<String>,
+    /// The places and the maps, which the script names too
+    /// (Script::place_names).
+    pub places: BTreeSet<String>,
+    pub maps: BTreeSet<String>,
     /// The characters' files, as `card` takes them.
     pub cards: BTreeSet<String>,
     /// The sound files, by the names `play` takes; none are checked without.
@@ -93,7 +107,7 @@ fn text(v: Option<&Value>) -> Option<&str> {
     }
 }
 
-fn expr(v: Option<&Value>) -> Option<&PyExpr> {
+pub(crate) fn expr(v: Option<&Value>) -> Option<&PyExpr> {
     match v {
         Some(Value::Expr(e)) => Some(e),
         _ => None,
@@ -111,7 +125,7 @@ pub(crate) struct Missing {
 }
 
 impl Missing {
-    fn new<'a>(message: String, name: &str, among: impl IntoIterator<Item = &'a String>) -> Missing {
+    pub fn new<'a>(message: String, name: &str, among: impl IntoIterator<Item = &'a String>) -> Missing {
         Missing {
             message,
             name: name.to_owned(),
@@ -240,6 +254,8 @@ pub(crate) struct Media<'a> {
     /// known.
     audio: Option<BTreeSet<String>>,
     channels: BTreeSet<String>,
+    clock: crate::clock::Names,
+    places: crate::place::Names,
 }
 
 impl<'a> Media<'a> {
@@ -307,6 +323,8 @@ impl<'a> Media<'a> {
                 .map(|_| shown),
             audio,
             channels,
+            clock: crate::clock::Names::read(ast),
+            places: crate::place::Names::read(ast),
         }
     }
 
@@ -349,6 +367,33 @@ impl<'a> Media<'a> {
             tag,
             shown,
         ))
+    }
+
+    /// What a `pick` names and nothing in the project is called. An area of
+    /// a picture may have any name.
+    pub fn check_pick(&self, items: &[PickItem]) -> Vec<Missing> {
+        let items = items.iter().filter(|i| i.area.is_none());
+        items
+            .filter_map(|item| match &item.target {
+                PickTarget::Tag(tag) => {
+                    let shown = self.shown.as_ref().filter(|s| !s.contains(&tag.text))?;
+                    let message = format!("The project has no character or picture named '{}'.", tag.text);
+                    Some(Missing {
+                        span: Some(tag.span),
+                        ..Missing::new(message, &tag.text, shown)
+                    })
+                }
+                PickTarget::Name(e) => {
+                    let names = self.names?;
+                    let name = literal(e).filter(|n| !names.spots.contains(*n) && !names.props.contains(*n))?;
+                    let message = format!("No scene of the project has anything named '{name}'.");
+                    Some(Missing {
+                        span: inside(e),
+                        ..Missing::new(message, name, names.spots.iter().chain(&names.props))
+                    })
+                }
+            })
+            .collect()
     }
 
     /// `scene` with a picture's words in another order, or with some of them.
@@ -467,16 +512,20 @@ pub(crate) fn check_scene(
 }
 
 fn missing(p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option<Missing> {
+    missing_of("project", p, field, kind, set)
+}
+
+pub(crate) fn missing_of(whose: &str, p: &Value, field: &str, kind: &str, set: &BTreeSet<String>) -> Option<Missing> {
     let e = expr(p.get(field))?;
     let n = literal(e)?;
     (!set.contains(n)).then(|| Missing {
         span: inside(e),
-        ..Missing::new(format!("The project has no {kind} named '{n}'."), n, set)
+        ..Missing::new(format!("The {whose} has no {kind} named '{n}'."), n, set)
     })
 }
 
 /// Where the text of a literal is, without its quotes.
-fn inside(e: &PyExpr) -> Option<Span> {
+pub(crate) fn inside(e: &PyExpr) -> Option<Span> {
     let (start, end) = (e.span.start as usize, e.span.end as usize);
     (end - start == e.text.len() && end > start + 1).then(|| Span::new(start + 1, end - 1))
 }
@@ -573,6 +622,10 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, media: &Media<'_>) -> Ve
             }
         }
     }
+    if u.name[0] == "clock" {
+        out.extend(media.clock.check(&name, p));
+    }
+    out.extend(media.places.check(&name, p, media));
     let Some(names) = media.names else {
         return out;
     };
@@ -581,6 +634,13 @@ pub(crate) fn check(u: &UserStatement, actors: &Actors, media: &Media<'_>) -> Ve
         "shot" => want("camera", "camera", &names.cameras),
         "light" if p.get("group") == Some(&Value::Bool(true)) => want("light", "light group", &names.light_groups),
         "light" => want("light", "light", &names.lights),
+        "daytime" => {
+            if let Some(times) = &media.clock.times {
+                want("time", "time of day", &times.union(&names.daytimes).cloned().collect());
+            }
+        }
+        "weather" => want("weather", "weather", &names.weathers),
+        "event" => want("event", "event", &names.events),
         "door" => want("door", "door", &names.doors),
         "prop" => want("prop", "prop", &names.props),
         "pose" => want("pose", "pose", &names.poses),

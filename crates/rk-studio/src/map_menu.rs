@@ -5,11 +5,14 @@
 //! selecting the map: its time of day, its light, the effects that follow
 //! it (fog, sun shafts, colour filter) and its walls.
 
+use crate::hint::{self, Hint};
+use crate::kinds::Kind;
 use crate::scene::{Content, Effect, MapTime, ObjectId, FOG_PRESETS};
 use crate::state::{Look, State};
 use crate::widgets::{self, flat_button};
 use egui::{Pos2, Rect, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use std::path::Path;
 
 /// The scene's map, if it has one.
 fn map_of(st: &State) -> Option<ObjectId> {
@@ -46,14 +49,14 @@ fn is_filter(e: &Effect) -> bool {
 /// Edits an object's content in one step of the history; a drag that is
 /// still held stays one step.
 fn edit(ui: &Ui, st: &mut State, id: ObjectId, change: impl FnOnce(&mut Content)) {
-    let Some(mut object) = st.doc.scene().get(id).cloned() else {
+    let Some(mut object) = st.doc.shown(id) else {
         return;
     };
     let before = object.clone();
     change(&mut object.content);
     if object != before {
         let held = ui.input(|i| i.pointer.any_down());
-        st.doc.edit(object, held);
+        st.doc.edit_shown(&before, object, held);
     }
 }
 
@@ -66,46 +69,59 @@ pub(crate) fn own_sun(st: &State) -> [f32; 2] {
         .map_or([0.0, 45.0], |dir| crate::scene::sun_angles(glam::Vec3::from(dir)))
 }
 
-/// The sun's heading in degrees in `rect`, with a button at its end that
-/// gives the map its own sun back while it is `turned` by hand; whether
-/// that button was clicked.
+/// How the map in `file` looks by day, in the evening and at night, where
+/// it has that light.
+pub(crate) fn light_pictures(ctx: &egui::Context, st: &mut State, file: &Path) -> [Option<egui::TextureHandle>; 3] {
+    let sidecar = st.project.resolve(file);
+    let Some(map) = st.map_pictures.sidecar(&sidecar) else {
+        return Default::default();
+    };
+    let game = st.games.ready(&st.project.mods_dir());
+    let own = map
+        .thumbnail
+        .as_ref()
+        .and_then(|picture| Some((map.first_time(), sidecar.parent()?.join(picture))));
+    MapTime::ALL.map(|t| {
+        if !map.times.contains(&t) {
+            return None;
+        }
+        let own = own.as_ref().filter(|(first, _)| *first == t).map(|(_, p)| p.as_path());
+        st.map_pictures
+            .get(ctx, game.as_deref(), map.scene_bundle(), t, own, st.scripted)
+    })
+}
+
+/// The sun's heading in degrees in `rect`, with a button at `reset`, while
+/// the sun is turned by hand, that gives the map its own back; whether that
+/// button was clicked.
 pub(crate) fn sun_heading(
     ui: &mut Ui,
     k: &Look,
     rect: Rect,
     id: egui::Id,
     angles: &mut [f32; 2],
-    turned: bool,
+    reset: Option<Pos2>,
 ) -> bool {
-    let side = rect.height();
-    let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
-    widgets::slider(ui, k, field, id, &mut angles[0], (0.0, 359.0), 0.5, 0);
+    widgets::slider(ui, k, rect, id, &mut angles[0], (0.0, 359.0), 0.5, 0);
     angles[0] = angles[0].rem_euclid(360.0);
-    if !turned {
+    let Some(center) = reset else {
         return false;
-    }
-    let button = Rect::from_min_size(Pos2::new(field.right() + 4.0, rect.top()), Vec2::splat(side));
+    };
+    let button = Rect::from_center_size(center, Vec2::splat(18.0));
     let resp = ui
         .interact(button, id.with("own"), egui::Sense::click())
         .on_hover_text("The map's own sun");
-    let fill = if resp.hovered() { k.t.hover } else { k.t.control };
-    ui.painter().rect_filled(button, k.radius(), fill);
-    widgets::glyph(
-        ui.painter(),
-        k,
-        button.center(),
-        icon::ARROW_COUNTER_CLOCKWISE,
-        14.0,
-        k.t.text,
-    );
+    if resp.hovered() {
+        ui.painter().rect_filled(button, k.radius(), k.t.control);
+    }
+    let color = if resp.hovered() { k.t.text_bright } else { k.t.text_dim };
+    widgets::glyph(ui.painter(), k, center, icon::ARROW_COUNTER_CLOCKWISE, 13.0, color);
     resp.clicked()
 }
 
 /// The sun's elevation over the horizon in degrees in `rect`.
 pub(crate) fn sun_elevation(ui: &mut Ui, k: &Look, rect: Rect, id: egui::Id, angles: &mut [f32; 2]) {
-    let side = rect.height();
-    let field = Rect::from_min_max(rect.min, Pos2::new(rect.right() - side - 4.0, rect.bottom()));
-    widgets::slider(ui, k, field, id, &mut angles[1], (-90.0, 90.0), 0.5, 0);
+    widgets::slider(ui, k, rect, id, &mut angles[1], (-90.0, 90.0), 0.5, 0);
 }
 
 /// Which of the fog's presets its settings are, if any.
@@ -119,7 +135,7 @@ fn fog_preset(st: &State, id: ObjectId) -> Option<usize> {
                 mist,
                 ..
             },
-    }) = st.doc.scene().get(id).map(|o| &o.content)
+    }) = st.doc.shown(id).map(|o| o.content)
     else {
         return None;
     };
@@ -129,9 +145,9 @@ fn fog_preset(st: &State, id: ObjectId) -> Option<usize> {
         (x, y) => x.is_none() && y.is_none(),
     };
     FOG_PRESETS.iter().position(|p| {
-        same(*visibility, p.visibility)
-            && same(*mist, p.mist)
-            && (p.visibility.is_none() || (*color == p.color && near(*height, p.height)))
+        same(visibility, p.visibility)
+            && same(mist, p.mist)
+            && (p.visibility.is_none() || (color == p.color && near(height, p.height)))
     })
 }
 
@@ -160,10 +176,6 @@ fn set_fog_preset(ui: &Ui, st: &mut State, id: ObjectId, preset: usize) {
     });
 }
 
-fn shown(st: &State, id: Option<ObjectId>) -> bool {
-    id.and_then(|id| st.doc.scene().get(id)).is_some_and(|o| o.visible)
-}
-
 /// The palette's width for the Map mode: a name and a control a row.
 pub const WIDTH: f32 = 300.0;
 /// Where a row's control starts, from the palette's left.
@@ -174,6 +186,63 @@ const ROWS: f32 = 10.0;
 /// The height of the palette's body, under its header.
 pub fn height(k: &Look) -> f32 {
     ROWS * (k.field() + 8.0) + 12.0
+}
+
+/// What the values of a map do.
+pub(crate) fn about(name: &str) -> Option<Hint> {
+    let hint = |sign, text| Hint::new(sign, name, text);
+    Some(match name {
+        "Map" => hint(
+            Kind::Map.glyph(),
+            "The place the scene stands in. The menu lists the maps of the project.",
+        ),
+        "Map light" => hint(
+            icon::SUN,
+            "The light the map was made with, by day, in the evening or at night. Some maps have only one or two of them.",
+        ),
+        "Sun heading" => hint(
+            icon::COMPASS,
+            "Where the sun stands around the map, seen from above. Once it is changed, a button before the field gives the map its own sun back.",
+        )
+        .fact("Default", "The map's own")
+        .fact("Range", "0° to 359°"),
+        "Sun elevation" => hint(
+            icon::SUN_HORIZON,
+            "How high the sun stands over the horizon. At 90° it is straight above, below 0° it has set.",
+        )
+        .fact("Default", "The map's own")
+        .fact("Range", "-90° to 90°"),
+        "Light intensity" => hint(
+            icon::SUN_DIM,
+            "How much of the map's own light is left. Lower values make the place darker. Lights of the scene keep their strength.",
+        )
+        .fact("Default", "1.00")
+        .fact("Range", "0.00 to 1.00"),
+        "Filter decay" => hint(
+            icon::DROP_HALF_BOTTOM,
+            "How far the colour filter fades when Light intensity goes down. At 50%, half of the filter is left once the map has no light.",
+        )
+        .fact("Default", "50%")
+        .fact("Range", "0% to 100%"),
+        "Hide walls" => hint(
+            icon::WALL,
+            "Hides the walls between the camera and the scene while the camera is outside of them.",
+        )
+        .fact("Default", "On"),
+        "Fog" => hint(
+            icon::CLOUD_FOG,
+            "The fog of the scene: none, or one of the list to start from. The fog in the Outliner has all of its values.",
+        ),
+        "Sun shafts" => hint(
+            icon::SUN_HORIZON,
+            "The rays of a sun that shines past the edges of things. They show when the camera looks towards it.",
+        ),
+        "Colour filter" => hint(
+            icon::SWATCHES,
+            "Shows the scene through a colour filter. Without a choice of its own, the scene has the filter of the map.",
+        ),
+        _ => return None,
+    })
 }
 
 /// A row's control rectangle at `y`, its name painted.
@@ -188,6 +257,13 @@ fn row(ui: &Ui, k: &Look, area: Rect, y: &mut f32, name: &str) -> Rect {
         name,
         k.t.text,
     );
+    let at = Rect::from_min_max(
+        line.left_top() + Vec2::new(12.0, 0.0),
+        Pos2::new(line.left() + NAME - 6.0, line.bottom()),
+    );
+    let explained = hint::rows(ui, Some(about));
+    hint::row(ui, k, at, name, false);
+    hint::rows(ui, explained);
     Rect::from_min_max(
         Pos2::new(line.left() + NAME, line.top() + 4.0),
         Pos2::new(line.right() - 10.0, line.bottom() - 4.0),
@@ -217,7 +293,7 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         filter_decay,
         sun,
         ..
-    }) = st.doc.scene().get(map).map(|o| o.content.clone())
+    }) = st.doc.shown(map).map(|o| o.content)
     else {
         return;
     };
@@ -261,7 +337,7 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         st.open_map_library();
     }
 
-    let rect = row(ui, k, area, &mut y, "Time of day");
+    let rect = row(ui, k, area, &mut y, "Map light");
     let options: Vec<&str> = MapTime::ALL.iter().map(|t| t.label()).collect();
     let mut chosen = MapTime::ALL.iter().position(|t| *t == time).unwrap_or(0);
     widgets::segmented(ui, k, rect, ui.id().with("map time"), &mut chosen, &options);
@@ -277,7 +353,8 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
     let mut angles = sun.unwrap_or_else(|| own_sun(st));
     let before = angles;
     let rect = row(ui, k, area, &mut y, "Sun heading");
-    let reset = sun_heading(ui, k, rect, ui.id().with("sun heading"), &mut angles, sun.is_some());
+    let reset = sun.map(|_| Pos2::new(rect.left() - 14.0, rect.center().y));
+    let reset = sun_heading(ui, k, rect, ui.id().with("sun heading"), &mut angles, reset);
     let rect = row(ui, k, area, &mut y, "Sun elevation");
     sun_elevation(ui, k, rect, ui.id().with("sun elevation"), &mut angles);
     if reset || angles != before {
@@ -331,7 +408,7 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         let mut names = vec!["Off"];
         names.extend(FOG_PRESETS.iter().map(|p| p.name));
         names.push("Custom");
-        let on = shown(st, Some(fog));
+        let on = st.doc.visible(fog);
         let mut chosen = if on {
             fog_preset(st, fog).map_or(names.len() - 1, |p| p + 1)
         } else {
@@ -341,10 +418,10 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
         widgets::combo(ui, k, rect, ui.id().with("map fog"), &mut chosen, &names);
         if chosen != was {
             if chosen == 0 {
-                st.doc.set_visible(fog, false);
+                st.doc.switch(&[fog], false);
             } else if chosen <= FOG_PRESETS.len() {
                 set_fog_preset(ui, st, fog, chosen - 1);
-                st.doc.set_visible(fog, true);
+                st.doc.switch(&[fog], true);
             }
         }
     }
@@ -354,9 +431,9 @@ pub fn panel(ui: &mut Ui, k: &Look, st: &mut State, area: Rect) {
     ] {
         if let Some(id) = which {
             let rect = row(ui, k, area, &mut y, name);
-            let mut on = shown(st, Some(id));
+            let mut on = st.doc.visible(id);
             widgets::checkbox(ui, k, rect, ui.id().with(name), &mut on, "");
-            st.doc.set_visible(id, on);
+            st.doc.switch(&[id], on);
         }
     }
     let rect = row(ui, k, area, &mut y, "Hide walls");

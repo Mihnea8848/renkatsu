@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::highlight::CLAUSES;
-use crate::lexer::Lexer;
+use crate::lexer::{Lexer, PyExpr};
 use crate::source::{is_word_char, Diagnostic, Fix, Span};
 use crate::statements::Registry;
 
@@ -247,8 +247,17 @@ fn spanning(text: &str) -> Option<usize> {
     None
 }
 
-/// `=` in a condition, where `==` was meant: its place in the text.
-pub(crate) fn sets(condition: &str) -> Option<usize> {
+/// The problem of a condition with `=` where `==` was meant.
+pub(crate) fn equals(l: &Lexer<'_>, e: &PyExpr) -> Option<Diagnostic> {
+    let at = e.span.start as usize + sets(&e.text)?;
+    let mut d = l.error("'=' sets a value. To compare two values, use '=='.");
+    d.span = Span::new(at, at + 1);
+    d.fixes.push(Fix::new("Change to '=='", d.span, "=="));
+    Some(d)
+}
+
+/// The place of that `=` in the text.
+fn sets(condition: &str) -> Option<usize> {
     let mut depth = 0;
     let mut quote = None;
     let mut before = ' ';

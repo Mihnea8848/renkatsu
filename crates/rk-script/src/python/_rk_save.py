@@ -102,7 +102,14 @@ def _add_renpy_names():
     VALUES[("renpy", "_MISSING")] = renpy._MISSING
     import renkatsu
     SAFE.update(_names(renkatsu, [ "actor", "light", "door", "prop" ]))
+    import _rk_pick
+    SAFE.update(_names(_rk_pick, [ "Target" ]))
+    import _rk_place
+    SAFE.update(_names(_rk_place, [ "Pin", "At" ]))
+    import _rk_hud
+    SAFE.update(_names(_rk_hud, [ "Button" ]))
     VALUES[("renkatsu", "timeline")] = renkatsu.timeline
+    VALUES[("renkatsu", "clock")] = renkatsu.clock
 
 
 class RestrictedUnpickler(pickle._Unpickler):

@@ -11,9 +11,12 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Style, TextStyle, 
 
 /// The family of the semibold cut of the interface font.
 pub const SEMIBOLD: &str = "semibold";
-/// The family of the icon font, and of its filled icons.
+/// The family of the icon font.
 pub const ICONS: &str = "phosphor";
-pub const FILLED: &str = "phosphor-filled";
+/// That of its filled icons.
+pub const FILLED: &str = "phosphor-fill";
+/// That of the icons for places and events, `rk_script::icons`.
+pub const ICONS_GAME: &str = "game-icons";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
@@ -148,6 +151,11 @@ impl Theme {
             (TextStyle::Monospace, FontId::new(text - 1.0, FontFamily::Monospace)),
         ]
         .into();
+
+        // What the pointer rests on is explained after this many seconds,
+        // also right after something else was.
+        style.interaction.tooltip_delay = 0.7;
+        style.interaction.tooltip_grace_time = 0.0;
 
         let s = &mut style.spacing;
         s.item_spacing = Vec2::new(6.0, 4.0);

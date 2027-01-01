@@ -127,6 +127,30 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
         .x
 }
 
+/// Scrolls a list to its chosen item at `rect`: at once to the middle when
+/// the list opens, and as far as needed when another one is chosen.
+pub fn follow(ui: &Ui, id: Id, chosen: &str, rect: Rect) {
+    #[derive(Clone)]
+    struct Seen {
+        opened: u64,
+        last: u64,
+        chosen: String,
+    }
+    /// A list that opens is laid out anew in its first passes.
+    const PASSES: u64 = 3;
+    let now = ui.ctx().cumulative_pass_nr();
+    let before: Option<Seen> = ui.data(|d| d.get_temp(id));
+    let before = before.filter(|b| b.last + 1 >= now);
+    let opened = before.as_ref().map_or(now, |b| b.opened);
+    if now - opened < PASSES {
+        ui.scroll_to_rect_animation(rect, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
+    } else if before.is_some_and(|b| b.chosen != chosen) {
+        ui.scroll_to_rect(rect, None);
+    }
+    let (last, chosen) = (now, chosen.to_owned());
+    ui.data_mut(|d| d.insert_temp(id, Seen { opened, last, chosen }));
+}
+
 /// One line of text from `pos` (its left end, centred on it vertically),
 /// cut short with an ellipsis where it would pass `room` points. Returns
 /// where it was drawn.
@@ -146,6 +170,43 @@ pub fn elided_text(p: &Painter, pos: Pos2, text: &str, font: FontId, color: Colo
     let rect = Rect::from_min_size(at, galley.size());
     p.galley(at, galley, color);
     rect
+}
+
+/// A path as it fits into `room`: whole, or without folders in its middle,
+/// or without the middle of its file name. Where it ends always shows.
+pub fn short_path(path: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(path) <= room {
+        return path.to_owned();
+    }
+    let cuts = path.char_indices().skip(1).filter(|(_, c)| matches!(c, '/' | '\\'));
+    let cuts: Vec<usize> = cuts.map(|(i, _)| i).collect();
+    let start = cuts.first().map_or("", |i| &path[..=*i]);
+    let fewer = cuts.iter().skip(1).map(|i| format!("{start}…{}", &path[*i..]));
+    let file = cuts.last().map(|i| format!("…{}", &path[*i..]));
+    let name: Vec<char> = path[cuts.last().map_or(0, |i| i + 1)..].chars().collect();
+    let cut = (1..name.len()).rev().map(|kept| {
+        let (head, tail) = (kept.div_ceil(2), kept / 2);
+        let [head, tail] = [&name[..head], &name[name.len() - tail..]].map(|part| part.iter().collect::<String>());
+        format!("{head}…{tail}")
+    });
+    fewer
+        .chain(file)
+        .chain(cut)
+        .find(|short| width(short) <= room)
+        .unwrap_or_default()
+}
+
+/// A small button around `at` that takes a value out of a list. Returns
+/// whether it was clicked.
+pub fn take_out(ui: &mut Ui, k: &Look, id: Id, at: Pos2) -> bool {
+    let button = Rect::from_center_size(at, Vec2::splat(18.0));
+    let resp = ui.interact(button, id, Sense::click()).on_hover_text("Remove");
+    if resp.hovered() {
+        ui.painter().rect_filled(button, k.radius(), k.t.control);
+    }
+    let color = if resp.hovered() { k.t.text_bright } else { k.t.text_dim };
+    glyph(ui.painter(), k, at, icon::X, 12.0, color);
+    resp.clicked()
 }
 
 /// A horizontal line one pixel thick.
@@ -521,6 +582,11 @@ fn track(ui: &mut Ui, k: &Look, rect: Rect, id: Id, at: f32, stops: usize) -> Op
         .map(|at| ((at.x - left) / (right - left).max(1.0)).clamp(0.0, 1.0))
 }
 
+/// Where a slider has its number.
+pub fn slider_box(rect: Rect) -> Rect {
+    rect.with_min_x(rect.right() - TRACK_BOX.min(rect.width() * 0.45))
+}
+
 /// A number between `low` and `high` as a slider, Unity's: a track whose
 /// handle follows the pointer, and beside it the number in a field, which
 /// is dragged by `speed` or typed after a click as [`number`].
@@ -538,7 +604,7 @@ pub fn slider(
     let span = (high - low).max(f32::EPSILON);
     // What the track sets is kept to the places that show.
     let places = 10f32.powi(decimals as i32);
-    let field = rect.with_min_x(rect.right() - TRACK_BOX.min(rect.width() * 0.45));
+    let field = slider_box(rect);
     let at = (*value - low) / span;
     if let Some(to) = track(ui, k, rect.with_max_x(field.left() - 8.0), id.with("track"), at, 0) {
         *value = ((low + to * span) * places).round() / places;
@@ -553,7 +619,7 @@ pub fn slider(
 pub fn steps(ui: &mut Ui, k: &Look, rect: Rect, id: Id, chosen: usize, names: &[&str]) -> Option<usize> {
     let last = names.len().saturating_sub(1).max(1);
     let at = chosen.min(last) as f32 / last as f32;
-    let field = rect.with_min_x(rect.right() - TRACK_BOX.min(rect.width() * 0.45));
+    let field = slider_box(rect);
     value_box(ui, k, field, names.get(chosen).copied().unwrap_or(""));
     let to = track(ui, k, rect.with_max_x(field.left() - 8.0), id, at, names.len());
     to.map(|to| (to * last as f32).round() as usize)
@@ -705,7 +771,7 @@ pub fn color_picker(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3]) {
     color_picker_from(ui, k, id, color, &LIGHTS);
 }
 
-fn color_picker_from(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3], presets: &Presets) {
+pub fn color_picker_from(ui: &mut Ui, k: &Look, id: Id, color: &mut [f32; 3], presets: &Presets) {
     let (side, gap) = (20.0, 5.0);
     let width = presets.len() as f32 * (side + gap) - gap;
     // Each row under its name, as the Add menu's headings.
@@ -763,7 +829,7 @@ pub fn color_hex(color: [f32; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn to_bytes(color: [f32; 3]) -> [u8; 3] {
+pub fn to_bytes(color: [f32; 3]) -> [u8; 3] {
     color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
@@ -1466,6 +1532,21 @@ mod tests {
             let tall = self.k.d.row;
             self.click(row + Vec2::new(0.0, tall / 2.0 + 14.0 + 24.0 * i as f32));
         }
+    }
+
+    #[test]
+    fn a_long_path_keeps_its_start_and_its_end() {
+        let short = |path: &str, room: usize| short_path(path, room as f32, |s| s.chars().count() as f32);
+        assert_eq!(short("/home/her/.config/renkatsu", 40), "/home/her/.config/renkatsu");
+        assert_eq!(short("/home/her/.config/renkatsu", 25), "/home/…/.config/renkatsu");
+        assert_eq!(short("/home/her/.config/renkatsu", 20), "/home/…/renkatsu");
+        assert_eq!(short("C:\\Users\\Her\\Renkatsu", 17), "C:\\…\\Her\\Renkatsu");
+        assert_eq!(
+            short("Scenes/Courtyard at night.rkscene", 28),
+            "…/Courtyard at night.rkscene"
+        );
+        assert_eq!(short("Scenes/Courtyard at night.rkscene", 17), "Courtyar….rkscene");
+        assert_eq!(short("Courtyard", 0), "");
     }
 
     #[test]

@@ -22,7 +22,7 @@
 use crate::kinds::Kind;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Names one object for as long as the scene lives. Ids are never reused,
@@ -681,6 +681,11 @@ pub enum Content {
         /// A hotspot's mark over its place.
         #[serde(default, skip_serializing_if = "is_default")]
         mark: HotspotMark,
+        #[serde(default, skip_serializing_if = "is_default")]
+        highlight: HotspotHighlight,
+        /// A hotspot's colour; none for the project's accent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<[f32; 3]>,
         /// Who a player start puts there, by the character's name; empty
         /// for the project's player.
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -975,6 +980,8 @@ impl Content {
             size,
             caption: String::new(),
             mark: HotspotMark::default(),
+            highlight: HotspotHighlight::default(),
+            color: None,
             actor: String::new(),
             to_scene: String::new(),
             to_flag: String::new(),
@@ -1184,6 +1191,36 @@ impl HotspotMark {
             HotspotMark::Look => "Look",
             HotspotMark::Exit => "Exit",
             HotspotMark::Use => "Use",
+        }
+    }
+}
+
+/// When what a hotspot is on is outlined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HotspotHighlight {
+    /// As Project Settings has it.
+    #[default]
+    Project,
+    Always,
+    Hover,
+    Never,
+}
+
+impl HotspotHighlight {
+    pub const ALL: [HotspotHighlight; 4] = [
+        HotspotHighlight::Project,
+        HotspotHighlight::Always,
+        HotspotHighlight::Hover,
+        HotspotHighlight::Never,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HotspotHighlight::Project => "Default",
+            HotspotHighlight::Always => "Always",
+            HotspotHighlight::Hover => "Hover",
+            HotspotHighlight::Never => "Never",
         }
     }
 }
@@ -1406,7 +1443,25 @@ pub enum Effect {
     },
 }
 
+/// The colour a new fog has.
+pub const FOG_COLOUR: [f32; 3] = [137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0];
+
 impl Effect {
+    /// The least and the most that the number of a row in Properties can
+    /// be.
+    pub fn range(&self, row: &str) -> (f32, f32) {
+        match (self, row) {
+            (Effect::Bloom { .. }, "Intensity" | "Spread") => (0.0, 4.0),
+            (Effect::AmbientOcclusion { .. }, "Intensity") => (0.0, 4.0),
+            (Effect::AmbientOcclusion { .. }, _) => (0.0, 2.0),
+            (Effect::DepthOfField { .. }, "Sharp range") => (0.0, 2.0),
+            (Effect::Fog { .. }, "Height" | "Start distance") => (0.0, 50.0),
+            (Effect::Fog { .. }, "Mist height") => (0.05, 10.0),
+            (Effect::Fog { .. }, _) => (0.5, 1000.0),
+            _ => (0.0, 1.0),
+        }
+    }
+
     /// Every effect with the values a new one starts with: the
     /// renderer's for the four a scene has always had.
     pub fn all() -> [Effect; 7] {
@@ -1434,7 +1489,7 @@ impl Effect {
                 blur: vignette.blur,
             },
             Effect::Fog {
-                color: Some([137.0 / 255.0, 193.0 / 255.0, 221.0 / 255.0]),
+                color: Some(FOG_COLOUR),
                 height: fog_height(),
                 start_distance: 0.0,
                 visibility: None,
@@ -1670,6 +1725,14 @@ pub struct Scene {
     /// Whether the scene's sounds play, and how loud.
     #[serde(default, skip_serializing_if = "SceneSound::is_default")]
     pub sound: SceneSound,
+    /// What is different here at a time of day, by its name. It goes over
+    /// what the project's time of day of that name changes
+    /// (`crate::daytimes`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub daytimes: BTreeMap<String, crate::daytimes::Changes>,
+    /// Off, the scene looks the same all day, as a cellar does.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub follows_daytimes: bool,
     #[serde(skip)]
     poses: Poses,
     /// What changes over time: kept in a file of its own beside the
@@ -1687,6 +1750,8 @@ impl Scene {
             objects: Vec::new(),
             light_groups: Vec::new(),
             sound: SceneSound::default(),
+            daytimes: BTreeMap::new(),
+            follows_daytimes: true,
             poses: Poses::default(),
             sequence: Default::default(),
         }
@@ -2336,6 +2401,8 @@ impl Scene {
                 self.sequence.track_mut(*to, &name).cards.push(card);
             }
         }
+        let times = self.daytimes.clone();
+        crate::daytimes::copy_lights(&mut self.daytimes, &times, &renamed);
         let new = renamed[0].1;
         self.place(new, Place::After(id));
         Some(new)
@@ -2344,7 +2411,8 @@ impl Scene {
     /// Adds copies of objects that were copied out of a scene: the first
     /// is the head and goes last into `parent`, the rest sit below it as
     /// they did. Returns the head's new id.
-    pub fn insert_copies(&mut self, objects: &[Object], parent: Option<ObjectId>) -> Option<ObjectId> {
+    pub fn insert_copies(&mut self, copied: &Copied, parent: Option<ObjectId>) -> Option<ObjectId> {
+        let objects = &copied.objects;
         let head = objects.first()?.id;
         let parent = parent.filter(|p| self.get(*p).is_some_and(|o| o.kind() == Kind::Folder));
         let mut renamed: Vec<(ObjectId, ObjectId)> = Vec::with_capacity(objects.len());
@@ -2362,6 +2430,7 @@ impl Scene {
             copy.name = self.free_name(&copy.name);
             self.objects.push(copy);
         }
+        crate::daytimes::copy_lights(&mut self.daytimes, &copied.daytimes, &renamed);
         // A copied character brings its animation as its file would.
         self.adopt_animations();
         Some(renamed[0].1)
@@ -2416,6 +2485,10 @@ impl Scene {
             }
         }
         scene.sequence.tidy();
+        // A deleted light's changes stay until here, for undo.
+        for changes in scene.daytimes.values_mut() {
+            changes.keep_lights(&|id| self.objects.iter().any(|o| o.id.0.to_string() == id));
+        }
         scene
     }
 
@@ -2472,6 +2545,9 @@ impl Scene {
                 }
             }
         }
+        for changes in self.daytimes.values_mut() {
+            changed |= changes.retarget(to);
+        }
         for card in self.sequence.tracks.iter_mut().flat_map(|t| &mut t.cards) {
             if let Some(file) = card.clip.file.as_mut() {
                 if let Some(new) = to(file) {
@@ -2527,6 +2603,11 @@ impl Scene {
                     matches!(c.sound.as_ref().map(|s| &s.source),
                         Some(crate::sequence::SoundSource::File(file)) if hit(file))
                 })
+                .count()
+            + self
+                .daytimes
+                .values()
+                .filter(|c| c.sound.background.as_deref().is_some_and(hit))
                 .count()
     }
 
@@ -2607,11 +2688,21 @@ impl Scene {
     }
 }
 
+/// Objects to paste, and the times of day of their scene, which have values
+/// for its lights.
+#[derive(Debug, Clone, Default)]
+pub struct Copied {
+    pub objects: Vec<Object>,
+    daytimes: BTreeMap<String, crate::daytimes::Changes>,
+}
+
 /// A scene and a selection as they were at one moment.
 #[derive(Debug, Clone, PartialEq)]
 struct Snapshot {
     scene: Scene,
     selected: Option<ObjectId>,
+    /// The project's times of day.
+    daytimes: BTreeMap<String, crate::daytimes::Changes>,
 }
 
 /// How many steps back the history goes.
@@ -2640,6 +2731,7 @@ pub struct Document {
     auto_key: bool,
     /// The time the objects were last driven by their keys.
     driven_at: Option<f32>,
+    pub times: crate::daytimes::Times,
 }
 
 impl Document {
@@ -2655,6 +2747,7 @@ impl Document {
             key_time: 0.0,
             auto_key: false,
             driven_at: None,
+            times: Default::default(),
         }
     }
 
@@ -2740,30 +2833,59 @@ impl Document {
         let mut changed = self.scene.retarget(to);
         for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             changed |= snapshot.scene.retarget(to);
+            for changes in snapshot.daytimes.values_mut() {
+                changed |= changes.retarget(to);
+            }
+        }
+        for changes in self.times.project.values_mut() {
+            changed |= changes.retarget(to);
         }
         changed
     }
 
+    /// Gives a time of day another name, now and at every step of the
+    /// history. It is no step of the history itself, as with files.
+    pub fn rename_daytime(&mut self, old: &str, new: &str) {
+        for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            crate::daytimes::rename(&mut snapshot.scene.daytimes, old, new);
+            crate::daytimes::rename(&mut snapshot.daytimes, old, new);
+        }
+        crate::daytimes::rename(&mut self.scene.daytimes, old, new);
+        self.times.rename(old, new);
+    }
+
+    /// Takes the files of the times as they are on the disk, now and at every
+    /// step of the history: undoing an edit does not undo what was done to
+    /// them outside the studio.
+    pub(crate) fn take_daytimes(&mut self, files: Vec<crate::daytimes::Daytime>) {
+        for change in self.times.take(files) {
+            for snapshot in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+                change.follow(&mut snapshot.daytimes);
+            }
+        }
+    }
+
     /// An object with everything below it, as copies to paste.
-    pub fn copy(&self, id: ObjectId) -> Vec<Object> {
+    pub fn copy(&self, id: ObjectId) -> Copied {
         let ids = if self.scene.get(id).is_some() {
             self.scene.subtree(id)
         } else {
             Vec::new()
         };
-        ids.into_iter()
-            .filter_map(|id| self.scene.get(id).cloned())
-            .map(|o| self.scene.with_file_animation(o))
-            .collect()
+        let objects = ids.into_iter().filter_map(|id| self.scene.get(id).cloned());
+        Copied {
+            objects: objects.map(|o| self.scene.with_file_animation(o)).collect(),
+            daytimes: self.scene.daytimes.clone(),
+        }
     }
 
     /// Pastes copied objects beside the selection and selects the copy.
-    pub fn paste(&mut self, objects: &[Object]) -> Option<ObjectId> {
-        if objects.is_empty() {
+    pub fn paste(&mut self, copied: &Copied) -> Option<ObjectId> {
+        if copied.objects.is_empty() {
             return None;
         }
         self.checkpoint();
-        let id = self.scene.insert_copies(objects, self.target_folder())?;
+        let id = self.scene.insert_copies(copied, self.target_folder())?;
         self.selected = Some(id);
         if self.scene.get(id).is_some_and(|o| o.kind() == Kind::Character) {
             let position = self.free_spot();
@@ -2969,6 +3091,7 @@ impl Document {
         self.undo.push(Snapshot {
             scene: self.scene.clone(),
             selected: self.selected,
+            daytimes: self.times.project.clone(),
         });
         if self.undo.len() > HISTORY {
             self.undo.remove(0);
@@ -2996,6 +3119,7 @@ impl Document {
         let now = Snapshot {
             scene: std::mem::replace(&mut self.scene, snapshot.scene),
             selected: self.selected,
+            daytimes: std::mem::replace(&mut self.times.project, snapshot.daytimes),
         };
         // The bones are where they are now, not where they were then.
         self.scene.poses = now.scene.poses.clone();
@@ -3003,6 +3127,7 @@ impl Document {
         self.scene.next_id = self.scene.next_id.max(now.scene.next_id);
         self.selected = snapshot.selected;
         self.gesture = false;
+        self.unpick_gone();
         now
     }
 
@@ -3224,7 +3349,7 @@ impl Document {
     }
 
     /// Copies an object and deletes it, both with everything below it.
-    pub fn cut(&mut self, id: ObjectId) -> Vec<Object> {
+    pub fn cut(&mut self, id: ObjectId) -> Copied {
         let copied = self.copy(id);
         if self.scene.get(id).is_some() {
             self.checkpoint();
@@ -3325,22 +3450,33 @@ impl Document {
         name
     }
 
-    /// Shows or hides an object.
-    pub fn set_visible(&mut self, id: ObjectId, visible: bool) -> bool {
-        if self.scene.get(id).is_none_or(|o| o.visible == visible) {
-            return false;
-        }
-        self.checkpoint();
-        if let Some(object) = self.scene.get_mut(id) {
-            object.visible = visible;
-        }
-        true
-    }
-
     /// Replaces an object's values with edited ones. `held` says the
     /// pointer is down, as while a number is dragged: the changes of one
     /// drag make one step of the history.
     pub fn edit(&mut self, edited: Object, held: bool) -> bool {
+        let Some(before) = self.scene.get(edited.id).cloned() else {
+            return false;
+        };
+        self.edit_shown(&before, edited, held)
+    }
+
+    /// Several edits as one step of the history, or with `held` as part of
+    /// the drag's step.
+    pub fn one_step(&mut self, held: bool, edits: impl FnOnce(&mut Document)) {
+        if !self.gesture {
+            self.checkpoint();
+        }
+        self.gesture = true;
+        edits(self);
+        self.gesture = held;
+    }
+
+    pub(crate) fn daytimes_mut(&mut self) -> &mut BTreeMap<String, crate::daytimes::Changes> {
+        &mut self.scene.daytimes
+    }
+
+    /// `edit`, whatever time of day shows.
+    pub fn edit_scene(&mut self, edited: Object, held: bool) -> bool {
         let Some(at) = self.scene.index(edited.id) else {
             return false;
         };
@@ -4243,7 +4379,7 @@ mod tests {
 
         // Cut takes her with everyone, so that Paste makes no one twice.
         let cut = doc.cut(anna);
-        assert_eq!(cut.len(), 6);
+        assert_eq!(cut.objects.len(), 6);
         assert!(doc.scene().get(bea).is_none());
         assert!(doc.undo());
         assert_eq!(doc.scene(), &before);
@@ -4344,7 +4480,7 @@ mod tests {
 
         doc.delete(folder);
         doc.rename(light, "Sun");
-        doc.set_visible(light, false);
+        doc.set_visible_many(&[light], false);
         let chair = doc.add("Chair", Content::Item);
         doc.duplicate(chair);
         doc.place(chair, Place::Into(None));
@@ -4379,7 +4515,7 @@ mod tests {
         let before = steps(&doc);
         assert!(!doc.rename(anna, "Anna"));
         assert!(!doc.rename(anna, "   "));
-        assert!(!doc.set_visible(light, true));
+        assert!(!doc.set_visible_many(&[light], true));
         assert!(!doc.edit(doc.scene().get(anna).unwrap().clone(), false));
         assert!(!doc.delete(ObjectId(99)));
         assert_eq!(steps(&doc), before);
@@ -4445,7 +4581,7 @@ mod tests {
     fn hiding_a_folder_hides_what_it_holds() {
         let (mut doc, [folder, anna, _, light, _]) = cast();
         assert!(doc.scene().shown(anna));
-        doc.set_visible(folder, false);
+        doc.set_visible_many(&[folder], false);
         assert!(!doc.scene().shown(anna));
         assert!(doc.scene().get(anna).unwrap().visible, "its own switch is untouched");
         assert!(doc.scene().shown(light));
@@ -4457,9 +4593,9 @@ mod tests {
         doc.selected = None;
         let second = doc.add("Fill", Content::light());
         assert_eq!(doc.scene().key_light().map(|o| o.id), Some(light));
-        doc.set_visible(light, false);
+        doc.set_visible_many(&[light], false);
         assert_eq!(doc.scene().key_light().map(|o| o.id), Some(second));
-        doc.set_visible(second, false);
+        doc.set_visible_many(&[second], false);
         assert!(doc.scene().key_light().is_none());
     }
 
@@ -4947,7 +5083,7 @@ kind = "map"
 
         // Copy the folder with its characters and paste it at the top.
         let copied = doc.copy(folder);
-        assert_eq!(copied.len(), 3);
+        assert_eq!(copied.objects.len(), 3);
         doc.selected = None;
         let pasted = doc.paste(&copied).unwrap();
         assert_eq!(doc.selected, Some(pasted));

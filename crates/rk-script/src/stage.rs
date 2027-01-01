@@ -29,6 +29,15 @@ pub struct Stage {
     pub doors: BTreeMap<String, bool>,
     pub props: BTreeMap<String, Prop>,
     pub map_time: Option<MapTime>,
+    /// The clock's time of day, or the one the story put in its place;
+    /// None without a clock.
+    pub daytime: Option<Daytime>,
+    /// A time that the clock lacks, such as a storm, which the story put
+    /// over that one.
+    pub daytime_over: Option<String>,
+    /// The project's weather and event that the story shows, by name.
+    pub weather: Option<String>,
+    pub event: Option<String>,
     pub timeline: Option<TimelinePlay>,
     pub sound: crate::sound::Sounds,
     /// None while there are none and the 3D view shows as it is.
@@ -115,6 +124,15 @@ pub enum MapTime {
     Day,
     Evening,
     Night,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Daytime {
+    /// As the script names it.
+    pub name: String,
+    /// The light the map has then where neither the scene nor the project
+    /// gives this time another.
+    pub light: MapTime,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

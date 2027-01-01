@@ -443,8 +443,9 @@ pub struct Environment {
     /// over the samples of each pixel instead of cutting whole pixels. Not
     /// the game's look, which cuts them hard.
     pub alpha_to_coverage: bool,
-    /// An outline around some of the meshes, for an editor's selection.
-    pub highlight: Option<highlight::Highlight>,
+    /// Outlines around some of the meshes: what an editor has selected, or
+    /// what a player can click.
+    pub highlights: Vec<highlight::Highlight>,
     /// More lights of the main light's kind, each lighting the meshes
     /// `draw_lights` gives it instead of the main light. They cast no
     /// shadows.
@@ -505,7 +506,7 @@ impl Default for Environment {
             own_colors: Vec::new(),
             camera_depth: false,
             alpha_to_coverage: false,
-            highlight: None,
+            highlights: Vec::new(),
             other_lights: Vec::new(),
             draw_lights: Vec::new(),
             lamps: Vec::new(),
@@ -1839,7 +1840,7 @@ impl Renderer {
         // poses and shapes. A mesh uploaded this frame counts as a change.
         let mut posed = std::hash::DefaultHasher::new();
         let mut fresh = false;
-        let outlined = |i: usize| env.highlight.as_ref().is_some_and(|h| h.draws.contains(&i));
+        let outlined = |i: usize| env.highlights.iter().any(|h| h.draws.contains(&i));
         for (draw_index, d) in draws.iter().enumerate() {
             let mesh = d.mesh;
             let uv = |set: usize, i: usize| mesh.uv[set].get(i).copied().unwrap_or([0.0, 0.0]);
@@ -3051,14 +3052,16 @@ impl Renderer {
             if let (Some(gpu), Some(frame)) = (&fx_gpu, &fx_frame) {
                 gpu.finish(&self.device, &mut encoder, frame, COLOR_FORMAT, target_view);
             }
-            // The selection's outline, over the finished picture: the outlined
-            // meshes' depth alone, then the pixels around it. A mesh without a
-            // depth pass of its own is drawn as solid, culled at the back.
-            let outlines = |h: &&highlight::Highlight| {
-                !h.draws.is_empty() || !h.map_objects.is_empty() || !h.map_copies.is_empty()
-            };
-            if let Some(h) = env.highlight.as_ref().filter(|h| main && outlines(h)) {
+            // The outlines, over the finished picture: the outlined meshes'
+            // depth alone, then the pixels around it. A mesh without a depth
+            // pass of its own is drawn as solid, culled at the back.
+            let highlights = env.highlights.iter().filter(|h| main && !h.is_empty());
+            for h in highlights {
                 self.highlight_frame = frame;
+                let mut outline = self
+                    .highlight
+                    .take()
+                    .unwrap_or_else(|| highlight::Pass::new(&self.device, COLOR_FORMAT));
                 let targets = self.targets.as_ref().expect("made above");
                 {
                     let group = globals_group(self, base, &self.white);
@@ -3083,12 +3086,33 @@ impl Renderer {
                     if let Some((pipes, gpu, frame)) = &map_frame {
                         gpu.draw_highlight(pipes, &mut pass, frame, &h.map_objects, &h.map_copies);
                     }
+                    outline.draw_shapes(&self.device, &mut pass, view_proj, &h.shapes);
                 }
-                let outline = self
-                    .highlight
-                    .get_or_insert_with(|| highlight::Pass::new(&self.device, COLOR_FORMAT));
-                let targets = self.targets.as_ref().expect("made above");
-                outline.paint(&self.device, &mut encoder, &targets.highlight, target_view, h);
+                // Cloth and hair leave the box their files give them.
+                let loose = glam::Vec3::splat(0.5);
+                let boxed = |i: &usize| {
+                    let [low, high] = draws.get(*i)?.bounds?.map(glam::Vec3::from);
+                    Some(highlight::Box3(low - loose, high + loose))
+                };
+                let on_map = !h.map_objects.is_empty() || !h.map_copies.is_empty();
+                let (near, far) = camera.clip_planes();
+                let others = (!on_map).then(|| h.draws.iter().map(boxed).collect()).flatten();
+                outline.paint(
+                    &self.device,
+                    &mut encoder,
+                    highlight::Views {
+                        mask: &targets.highlight,
+                        scene: &targets.depth_texture,
+                        target: target_view,
+                    },
+                    h,
+                    (view_proj, near, far),
+                    others,
+                );
+                self.highlight = Some(outline);
+            }
+            if let Some(outline) = self.highlight.as_mut().filter(|_| main) {
+                outline.forget_unused();
             }
             drop(occlusion);
             drop(fog);

@@ -27,17 +27,19 @@ pub enum Panel {
     Content,
     Console,
     Timeline,
+    TimesOfDay,
     Story,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 7] = [
+    pub const ALL: [Panel; 8] = [
         Panel::Viewport,
         Panel::Outliner,
         Panel::Properties,
         Panel::Content,
         Panel::Console,
         Panel::Timeline,
+        Panel::TimesOfDay,
         Panel::Story,
     ];
 
@@ -49,6 +51,7 @@ impl Panel {
             Panel::Content => "Content",
             Panel::Console => "Console",
             Panel::Timeline => "Timeline",
+            Panel::TimesOfDay => "Times of Day",
             Panel::Story => "Story",
         }
     }
@@ -61,6 +64,7 @@ impl Panel {
             Panel::Content => icon::FOLDER_SIMPLE,
             Panel::Console => icon::TERMINAL_WINDOW,
             Panel::Timeline => icon::FILM_STRIP,
+            Panel::TimesOfDay => icon::SUN_HORIZON,
             Panel::Story => icon::BOOK_OPEN_TEXT,
         }
     }
@@ -122,7 +126,7 @@ pub fn default_layout(bottom: Panel, share: f32) -> DockState<Panel> {
     let [left, right] = surface.split_right(NodeIndex::root(), 0.795, vec![Panel::Outliner]);
     surface.split_below(right, 0.30, vec![Panel::Properties]);
     // The Console opens from the status bar.
-    let mut tabs = vec![Panel::Content, Panel::Timeline];
+    let mut tabs = vec![Panel::Content, Panel::Timeline, Panel::TimesOfDay];
     if bottom == Panel::Console {
         tabs.insert(1, Panel::Console);
     }
@@ -143,6 +147,20 @@ pub fn default_layout(bottom: Panel, share: f32) -> DockState<Panel> {
 pub fn open(state: &mut DockState<Panel>, panel: Panel) {
     if state.find_tab(&panel).is_none() {
         state.push_to_focused_leaf(panel);
+    }
+}
+
+/// Brings a panel forward, and opens it among the bottom ones if it is shut.
+pub fn open_below(state: &mut DockState<Panel>, panel: Panel) {
+    if state.find_tab(&panel).is_none() {
+        let below = [Panel::Content, Panel::Timeline];
+        if let Some(tab) = below.iter().find_map(|p| state.find_tab(p)) {
+            state.set_focused_node_and_surface(tab.node_path());
+        }
+        state.push_to_focused_leaf(panel);
+    }
+    if let Some(tab) = state.find_tab(&panel) {
+        let _ = state.set_active_tab(tab);
     }
 }
 
@@ -335,6 +353,7 @@ impl TabViewer for Viewer<'_> {
             Panel::Content => crate::content_panel::show(ui, k, st),
             Panel::Console => console(ui, k, st),
             Panel::Timeline => crate::timeline::tracks::show(ui, k, st),
+            Panel::TimesOfDay => crate::daytime_tab::show(ui, k, st),
             Panel::Story => crate::editor::show(ui, k, st),
         }
     }
@@ -582,8 +601,8 @@ fn object_row(st: &State, depth: usize, id: ObjectId) -> Option<Row> {
         label: object.content.label(),
         color: st.library.color_of(&object.content),
         name: object.name.clone(),
-        visible: object.visible,
-        shown: scene.shown(id),
+        visible: st.doc.visible(id),
+        shown: st.doc.visible(id) && object.parent.is_none_or(|p| scene.shown(p)),
         parent: scene.has_children(id),
         folded: st.folded.contains(&id),
         bone: object.bone.as_deref().map(|bone| crate::bones::label(bone).to_owned()),
@@ -907,8 +926,8 @@ fn outliner(ui: &mut Ui, k: &Look, st: &mut State) {
                 }
             }
             Act::Eye(id) => {
-                let visible = st.doc.scene().get(id).is_some_and(|o| o.visible);
-                st.doc.set_visible(id, !visible);
+                let visible = st.doc.visible(id);
+                st.doc.switch(&[id], !visible);
             }
             Act::Rename(id) => {
                 st.doc.selected = Some(id);
@@ -1007,7 +1026,7 @@ fn object_menu(ui: &mut Ui, k: &Look, st: &State, row: &Row) -> Option<Command> 
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
-        !st.scene_clipboard.is_empty(),
+        !st.scene_clipboard.objects.is_empty(),
         "Nothing copied",
     ) {
         command = Some(Command::Paste);
@@ -1140,7 +1159,7 @@ fn scene_menu(ui: &mut Ui, k: &Look, st: &State) -> Option<Command> {
         icon::CLIPBOARD,
         "Paste",
         &key(Action::Paste),
-        !st.scene_clipboard.is_empty(),
+        !st.scene_clipboard.objects.is_empty(),
         "Nothing copied",
     ) {
         command = Some(Command::Paste);
@@ -1415,8 +1434,8 @@ mod tests {
         // back without it, the group showing its first tab.
         let text = toml::to_string(&default_layout(Panel::Content, 0.75)).unwrap();
         let old = text.replace(
-            "\"Content\", \"Timeline\"], active = 0",
-            "\"Content\", \"Timeline\", \"Animator\"], active = 2",
+            "\"Timeline\", \"TimesOfDay\"], active = 0",
+            "\"Timeline\", \"TimesOfDay\", \"Animator\"], active = 3",
         );
         assert_ne!(old, text);
         let dock = read_layout(&old).unwrap();
@@ -1424,7 +1443,7 @@ mod tests {
             .iter_leaves()
             .find(|(_, l)| l.tabs.contains(&Panel::Content))
             .unwrap();
-        assert_eq!(leaf.tabs, [Panel::Content, Panel::Timeline]);
+        assert_eq!(leaf.tabs, [Panel::Content, Panel::Timeline, Panel::TimesOfDay]);
         assert_eq!(leaf.active.0, 0);
     }
 

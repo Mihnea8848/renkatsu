@@ -10,15 +10,24 @@ so a store variable may keep them and saves keep them.
 """
 
 import renpy
+import _rk_clock
 import _rk_host
+import _rk_pick
 import _rk_stage
 
+from _rk_clock import locate, where, who
+from _rk_host import credits
+from _rk_hud import hide as hud_hide, show as hud_show, shown as hud_shown
+from _rk_pick import target
+from _rk_place import here, map_open, place_here, portrait
 from _rk_stage import face, spot, Spot
 from _rk_statements import register_statement
 
 __all__ = [
     "scene", "current_scene", "actor", "shot", "light", "light_group", "door", "prop",
-    "map_time", "timeline", "face", "spot", "Spot", "register_statement",
+    "map_time", "daytime", "weather", "event", "clock", "where", "who", "locate", "pick", "target",
+    "here", "place_here", "map_open", "hud_show", "hud_hide", "hud_shown", "portrait", "timeline", "face", "spot", "Spot", "credits",
+    "register_statement",
 ]
 
 
@@ -194,6 +203,90 @@ def map_time(time):
     """"day", "evening" or "night"."""
 
     _run("map time", time=time)
+
+
+def daytime(time, over=None):
+    """Shows a time of day by its name; None gives it back to the clock."""
+
+    _run("daytime", time=time, off=time is None, over=over)
+
+
+def weather(name, over=None):
+    """Shows a weather of the project over the time of day; None ends it."""
+
+    _run("weather", weather=name, off=name is None, over=over)
+
+
+def event(name, over=None):
+    """Shows an event of the project over the time and the weather; None
+    ends it."""
+
+    _run("event", event=name, off=name is None, over=over)
+
+
+class _Clock(object):
+    """The clock of the game: `renkatsu.clock`."""
+
+    def advance(self, by=None, hours=None, minutes=None):
+        _rk_clock.advance(by, hours, minutes)
+
+    def set(self, time=None, day=None):
+        _rk_clock.set_to(time, day)
+
+    def next_day(self):
+        _rk_clock.next_day()
+
+    @property
+    def times(self):
+        return list(renpy._context().clock.times)
+
+    @property
+    def time(self):
+        """The name of the time of day, or None for a game with no clock."""
+
+        return _rk_clock.time()
+
+    @property
+    def hour(self):
+        return _rk_clock.hour()[0]
+
+    @property
+    def minute(self):
+        return _rk_clock.hour()[1]
+
+    @property
+    def text(self):
+        """The hour as "13:30", or the name of the time without hours."""
+
+        return _rk_clock.text()
+
+    @property
+    def day(self):
+        return _rk_clock.now()[1]
+
+    @property
+    def weekday(self):
+        return renpy._context().clock.weekday(self.day)
+
+    def __repr__(self):
+        return "renkatsu.clock"
+
+    def __reduce__(self):
+        return "clock"
+
+
+clock = _Clock()
+
+
+def pick(*targets):
+    """`pick`: waits until the player picks one of `targets`, and returns
+    its name, or the actor's tag."""
+
+    all = [target(t) for t in targets]
+    if not all:
+        raise TypeError("pick() needs something to pick.")
+    chosen = _rk_pick.pick(all)
+    return None if chosen is None else all[chosen].tag or all[chosen].name
 
 
 class _Timeline(object):

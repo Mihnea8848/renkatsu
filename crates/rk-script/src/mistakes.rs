@@ -8,7 +8,7 @@
 //! Reading the code is all that is needed to find the first kind. Python
 //! does that in [`read`], in the player's process; none of it is run.
 
-use crate::ast::{Arguments, NodeKind, PyCode, Signature, Value};
+use crate::ast::{Arguments, NodeKind, PickTarget, PyCode, Signature, Value};
 use crate::help;
 use crate::lexer::PyExpr;
 use crate::py::{PyFailure, PyRuntime};
@@ -251,6 +251,14 @@ impl Found<'_> {
                 for item in items {
                     self.expr(&item.condition);
                     self.arguments(&item.arguments);
+                }
+            }
+            NodeKind::Pick { items } => {
+                for item in items {
+                    if let PickTarget::Name(name) = &item.target {
+                        self.expr([name]);
+                    }
+                    self.expr(item.caption.iter().chain(&item.area).chain(&item.condition));
                 }
             }
             NodeKind::While { condition, .. } => self.expr([condition]),

@@ -81,6 +81,9 @@ fn each_statement_parses_its_arguments() {
             "{prop=\"Vase\" move=spot(\"Table\") over=1.0}",
         ),
         ("map time evening", "{time=evening}"),
+        ("daytime \"Storm\" over 3.0", "{time=\"Storm\" over=3.0}"),
+        ("daytime off over 1.0", "{off=true over=1.0}"),
+        ("daytime weather[0]", "{time=weather[0]}"),
         (
             "timeline play \"enter\" to \"kiss\" wait",
             "{from=\"enter\" to=\"kiss\" wait=true}",
@@ -128,6 +131,9 @@ fn mistakes_are_reported() {
         ("door \"Hall door\" ajar", "'ajar' is not one of the choices here: open, close."),
         ("timeline stop now", "'now' is not one of the choices here: hold, rest."),
         ("map time dawn", "'dawn' is not one of the choices here: day, evening, night."),
+        ("daytime", "The time of day is missing here."),
+        ("daytime \"Storm\" slowly", "Only 'over' may come here, not 'slowly'."),
+        ("daytime = 2", "The time of day is expected here, not '='."),
         ("shot", "The camera is missing here."),
     ];
     for (line, want) in cases {
@@ -200,7 +206,7 @@ fn lint_finds_names_the_project_lacks() {
     assert_eq!(
         lint(STORY, Some(&names)),
         [
-            "1: The project has no pose named 'Lie'.",
+            "3: The project has no pose named 'Lie'.",
             "6: 'aoi' is not declared with an actor statement.",
             "7: 'aoi' is not declared with an actor statement.",
             "9: The project has no camera named 'Cam Z'. Did you mean 'Cam A'?",
@@ -279,10 +285,10 @@ label start:
 "##;
     let found = [
         "1: The project has no picture file 'sun.png'.",
-        "4: The project has no picture file 'gui/lago.webp'. Did you mean 'gui/logo.webp'?",
+        "7: The project has no picture file 'gui/lago.webp'. Did you mean 'gui/logo.webp'?",
         "12: No picture of 'rin' is named 'smil'. Did you mean 'smile'?",
         "14: The project has no character or picture named 'ron'. Did you mean 'rin'?",
-        "15: The project has no picture file 'images/mon.png'. Did you mean 'images/moon.png'?",
+        "17: The project has no picture file 'images/mon.png'. Did you mean 'images/moon.png'?",
         "20: The project has no scene or image named 'bg streat'. Did you mean 'bg street'?",
         "24: Nothing in the story is shown as 'rinn'. Did you mean 'rin'?",
     ];

@@ -83,6 +83,8 @@ pub fn options(root: &Path) -> StoryOptions {
 #[derive(Default)]
 pub struct Played {
     pub lines: Vec<String>,
+    /// The scene at each line.
+    pub stages: Vec<rk_script::Stage>,
     pub saves: Vec<Result<Vec<u8>, String>>,
     pub failure: Option<PyFailure>,
 }
@@ -92,9 +94,10 @@ pub fn play(story: Story, replies: &[Reply]) -> Played {
     let mut out = Played::default();
     while let Some(event) = story.next_event() {
         match event {
-            Event::Interact { interaction, .. } => {
+            Event::Interact { interaction, stage, .. } => {
                 if let Interaction::Say { what, .. } = interaction {
                     out.lines.push(what);
+                    out.stages.push(*stage);
                 }
                 story.reply(replies.next().unwrap_or(Reply::Continue));
             }

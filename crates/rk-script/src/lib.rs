@@ -17,10 +17,13 @@
 pub mod ast;
 pub mod atl;
 pub mod blocks;
+mod clock;
 pub mod complete;
 pub mod gui;
 pub mod help;
 pub mod highlight;
+mod hud;
+pub mod icons;
 pub mod ids;
 pub mod index;
 pub mod lexer;
@@ -33,7 +36,9 @@ pub mod names;
 pub mod own;
 pub mod parser;
 pub mod path;
+pub mod pick;
 pub mod pictures;
+mod place;
 pub mod py;
 pub mod reference;
 pub mod remote;
@@ -55,6 +60,7 @@ use std::sync::Arc;
 
 pub use ast::{Ast, Node, NodeId, NodeKind};
 pub use blocks::Line;
+pub use clock::{wrong_name as wrong_time_name, Clock, ClockTime, Edit};
 pub use complete::{complete, inside, signature, Inside, Item, Offered, Offers, Signature, World};
 pub use highlight::{highlight, speaker_colors, Token};
 pub use ids::StmtId;
@@ -63,14 +69,15 @@ pub use lexer::{Lexer, PyExpr};
 pub use lint::ProjectNames;
 pub use mistakes::{Code, Piece, Slip};
 pub use modules::is_python;
-pub use names::{Key, Name, Names, Role, Space};
+pub use names::{replaced, Key, Name, Names, Role, Space};
 pub use own::OwnStatement;
 pub use parser::{parse_file, ParsedFile};
+pub use place::{position, Position};
 pub use py::{PyError, PyFailure, PyRuntime};
 pub use remote::{Message, RemoteStory};
 pub use runtime::{
-    read_statements, Advance, Command, Ending, Event, Interaction, LoadFallback, Opening, OwnProblem, OwnRead,
-    Properties, Reply, Story, StoryOptions, TimelineWait,
+    read_statements, Advance, Command, Ending, Event, Hotspot, Hotspots, Interaction, LoadFallback, Opening,
+    OwnProblem, OwnRead, Properties, Reply, Story, StoryOptions, TimelineWait,
 };
 pub use save::{SaveFile, SaveMeta};
 pub use script::Script;

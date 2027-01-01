@@ -675,6 +675,108 @@ Shows the scene from one of its cameras.
 - `ease`: Starts and ends the move softly.
 - `free`: Whether the player may turn the view.
 
+### `renkatsu.pick`
+
+```text
+renkatsu.pick(*targets)
+```
+
+Lets the player click on one of these things, and returns its name, or the character's tag. None if none of them is there.
+
+- `targets`: Names of things in the scene, actors, or what renkatsu.target gives.
+
+```renpy
+$ chosen = renkatsu.pick("Fridge", renkatsu.target("Hall door", mark="exit"))
+```
+
+### `renkatsu.target`
+
+```text
+renkatsu.target(what, caption, mark, area, highlight)
+```
+
+Something for renkatsu.pick, with the options of a line of the pick statement.
+
+- `what`: The name of a thing in the scene, or an actor.
+- `caption`: What is written beside it.
+- `mark`: "talk", "look", "exit", "use" or "none".
+- `highlight`: "always", "hover" or "never".
+- `area`: Its place in a 2D picture: (x, y, width, height).
+
+### `renkatsu.portrait`
+
+```text
+renkatsu.portrait(actor)
+```
+
+A small picture of an actor's face, for a screen: the image named after it with the word face, such as "hana face.png" in Story/images, else the head on its card. None if it has neither.
+
+- `actor`: The actor's tag, as in the actor statement.
+
+```renpy
+actor hana:
+    card "Characters/Hana.png"
+screen friend():
+    frame:
+        xysize (80, 80)
+        rounded 40
+        background renkatsu.portrait("hana")
+```
+
+### `renkatsu.here`
+
+```text
+renkatsu.here()
+```
+
+The name of the place the player is at, or None if the story did not tell.
+
+```renpy
+place "Kitchen" jump kitchen
+label kitchen:
+    place here "Kitchen"
+    if renkatsu.here() == "Kitchen":
+        "Something smells good."
+```
+
+### `renkatsu.place_here`
+
+```text
+renkatsu.place_here(name)
+```
+
+Tells where the player is, as place here does.
+
+- `name`: The name of a place, or None for nowhere.
+
+### `renkatsu.map_open`
+
+```text
+renkatsu.map_open(name, close=True)
+```
+
+Shows a map and goes to the label of the place the player picks, as map open does.
+
+- `name`: The name of the map.
+- `close`: Whether the player can close it.
+
+### `renkatsu.hud_show`, `renkatsu.hud_hide`
+
+```text
+renkatsu.hud_hide()
+renkatsu.hud_show()
+```
+
+Hides or shows the time and the buttons, as hud hide and hud show do.
+
+### `renkatsu.hud_shown`
+
+```text
+renkatsu.hud_shown()
+```
+
+Whether the story shows the time and the buttons, for a screen that does so too.
+
 ### `renkatsu.map_time`
 
 ```text
@@ -684,6 +786,96 @@ renkatsu.map_time(time)
 Changes the time of day of the map.
 
 - `time`: "day", "evening" or "night".
+
+### `renkatsu.daytime`
+
+```text
+renkatsu.daytime(time, over=None)
+```
+
+Shows a time of day of the project until it is given back to the clock.
+
+- `time`: Its name, or None for the clock's.
+- `over`: Seconds the change takes.
+
+### `renkatsu.weather`
+
+```text
+renkatsu.weather(name, over=None)
+```
+
+Shows a weather of the project over the time of day until it ends.
+
+- `name`: Its name, or None to end the one that shows.
+- `over`: Seconds the change takes.
+
+### `renkatsu.event`
+
+```text
+renkatsu.event(name, over=None)
+```
+
+Shows an event of the project over the time of day and the weather until it ends.
+
+- `name`: Its name, or None to end the one that shows.
+- `over`: Seconds the change takes.
+
+### `renkatsu.where`
+
+```text
+renkatsu.where(actor, time, day)
+```
+
+The place that a character is at, or None.
+
+- `actor`: The character's tag, or an actor.
+- `time`: Another time than now, by its name or as an hour such as "13:30".
+- `day`: Another day than today.
+
+```renpy
+actor hana
+label start:
+    if renkatsu.where("hana") == "Courtyard":
+        "Hana waits outside."
+    else:
+        "Nobody is outside."
+```
+
+### `renkatsu.who`
+
+```text
+renkatsu.who(place, time, day)
+```
+
+The tags of the characters at a place, as a list.
+
+- `place`: The place. Without it, the scene that is open.
+- `time`: Another time than now, by its name or as an hour such as "13:30".
+- `day`: Another day than today.
+
+```renpy
+label start:
+    python:
+        for tag in renkatsu.who():
+            renkatsu.actor(tag).show()
+    "Everyone here is shown."
+```
+
+### `renkatsu.locate`
+
+```text
+renkatsu.locate(actor, place, spot)
+```
+
+Puts a character at a place. One with a schedule follows it again at the next time of day.
+
+- `actor`: The character's tag, or an actor.
+- `place`: The place, or None for nowhere.
+- `spot`: Where the character stands in the scene of that place.
+
+```renpy
+$ renkatsu.locate("hana", "Kitchen", spot("Table"))
+```
 
 ## Types
 
@@ -774,6 +966,30 @@ Solid(color)
 A plain colour.
 
 - `color`: As "#rrggbb", with two more digits for how solid it is.
+
+### `Plate`
+
+```text
+Plate(color, line=0, line_color="#000", radius=0, slant=0, tail=None, dots=None, ...)
+```
+
+A box for a background, with a line around it, a tail or dots that grow across it.
+
+- `color`: As "#rrggbb", with two more digits for how solid it is.
+- `line, line_color`: The line at its edge: how wide, in pixels, and its colour.
+- `radius`: How round its corners are, in pixels.
+- `slant`: How far its top leans to the right, in pixels.
+- `tail`: The point of a speech bubble at its foot: where along the box, its width and its height, and how far the tip leans.
+- `dots`: The colour of the dots.
+- `dot_size`: From one dot to the next, in pixels. 9 without it.
+- `dot_angle`: Which way they grow, in degrees: 0 to the right, 90 down.
+- `dot_range`: Where they begin and where they cover the box, along their way: pixels, or parts of it from 0.0 to 1.0. (50, 0) with a dot_angle of 180 keeps them to the last 50 pixels on the right, clear of a text that ends before.
+- `shadow`: Its shadow: (x, y, colour).
+
+```renpy
+style hint_frame:
+    background Plate("#fff", line=4, line_color="#e0559a", radius=24, tail=(0.5, 30, 18), dots="#e0559a40", dot_angle=90)
+```
 
 ### `Fixed`
 
@@ -1333,6 +1549,21 @@ init python:
 define config.scene_callbacks += [opened]
 ```
 
+### `config.clock_callbacks`
+
+```text
+define config.clock_callbacks += [function]
+```
+
+Functions called each time a clock statement changed the time, before the label on_clock.
+
+```renpy
+init python:
+    def tired():
+        store.energy = 3
+define config.clock_callbacks += [tired]
+```
+
 ### `config.statement_callbacks`
 
 ```text
@@ -1666,6 +1897,32 @@ The 3D scene from Python: each function does what the statement of the same name
 
 ```renpy
 $ renkatsu.actor("rin").pose("Sit", blend=0.3)
+```
+
+### `renkatsu.credits`
+
+```text
+renkatsu.credits
+```
+
+The text that names who made the icons for places and events. A game that shows them has to show it somewhere, such as in its credits.
+
+```renpy
+label end:
+    "[renkatsu.credits]"
+```
+
+### `renkatsu.clock`
+
+```text
+renkatsu.clock
+```
+
+The clock of the game: its time, day and weekday, hour and minute, the text of the hour such as 13:30, all its times, and advance, set and next_day, which do what the statements do.
+
+```renpy
+label start:
+    "It is [renkatsu.clock.time] on [renkatsu.clock.weekday]."
 ```
 
 ### `renkatsu.timeline`

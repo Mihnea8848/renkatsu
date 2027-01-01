@@ -234,16 +234,38 @@ fn a_game_opens_with_its_main_menu() {
     assert_eq!((ui.volumes.of("music"), ui.volumes.of("voice")), (0.8, 1.0));
 }
 
-/// The project in `examples`, played by itself.
 #[test]
-fn the_example_plays_to_its_end() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/errands");
+fn a_project_with_a_statement_and_a_map_plays_to_its_end() {
+    let story = r#"
+map "street"
+place "Shop" map "street" jump shop if not coins
+place "Home" map "street" jump home
+default coins = 0
+label start:
+    map open "street" noclose
+label shop:
+    earn 5
+    jump start
+label home:
+    "Here are [coins] coins."
+"#;
+    let root = project("statement", story);
+    std::fs::create_dir_all(root.join("Scripts")).unwrap();
+    std::fs::write(
+        root.join("Scripts/earn.py"),
+        r#"
+import renpy, store
+
+def earn(n):
+    store.coins += int(n)
+
+renpy.register_statement("earn", parse=lambda l: l.require(l.integer), execute=earn)
+"#,
+    )
+    .unwrap();
     let run = player(&root, &["--headless", "--trust-once"]).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-    assert!(!String::from_utf8_lossy(&run.stderr).contains("There is no"), "{run:?}");
     let told = String::from_utf8_lossy(&run.stdout);
-    assert!(
-        told.contains("Here are your 5 coins.") && told.ends_with("ended\n"),
-        "{told}"
-    );
+    assert!(told.ends_with("-: Here are 5 coins.\nended\n"), "{told}");
+    std::fs::remove_dir_all(&root).unwrap();
 }

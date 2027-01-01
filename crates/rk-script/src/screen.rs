@@ -132,7 +132,7 @@ const WINDOW: &str = "background foreground size_group modal left_margin right_m
     xmargin ymargin margin left_padding right_padding top_padding bottom_padding xpadding ypadding padding \
     rounded border border_color shadow";
 const BUTTON: &str = "sound hover_sound activate_sound mouse focus_mask child keyboard_focus keyboard_focus_insets \
-    key_events";
+    key_events zoom";
 const BUTTON_WORDS: &str = "action clicked hovered unhovered alternate selected sensitive keysym alternate_keysym";
 const BAR: &str = "bar_vertical bar_invert bar_resizing left_gutter right_gutter top_gutter bottom_gutter left_bar \
     right_bar top_bar bottom_bar base_bar thumb thumb_align thumb_shadow thumb_offset mouse unscrollable \
@@ -298,7 +298,7 @@ fn elements() -> &'static HashMap<&'static str, Spec> {
                 &[BOX],
                 &[],
             ),
-            Spec::element("hotspot", 1, One, &[BUTTON_WORDS], &[WINDOW, BUTTON], &[]),
+            Spec::element("hotspot", 1, Many, &[BUTTON_WORDS, "highlight idle_highlight highlight_fill idle_highlight_fill highlight_edge highlight_behind"], &[WINDOW, BUTTON], &[]),
             Spec::element("hotbar", 1, None, &["adjustment range value"], &[BAR], &[]),
             Spec::new("transform", 0, One, &["at id", ALWAYS], &[TRANSFORM], &[]),
             Spec::new("add", 1, None, &["at id alt", ALWAYS], &[TRANSFORM], &[]),

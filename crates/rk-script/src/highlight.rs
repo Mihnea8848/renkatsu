@@ -5,6 +5,10 @@
 //! text by itself, line by line, so that a script with errors, or one
 //! being typed, is coloured too. It never runs anything.
 
+use crate::clock::LIGHTS;
+use crate::hud;
+use crate::pick::{MARKS, OPTIONS};
+use crate::place;
 use crate::source::{is_word_char, Span};
 use crate::statements::Registry;
 
@@ -90,12 +94,12 @@ pub(crate) const PYTHON: &[&str] = &[
 
 /// Python's words that decide what runs next, and the statements that do.
 pub(crate) const CONTROL: &[&str] = &[
-    "break", "call", "continue", "elif", "else", "except", "finally", "for", "if", "jump", "menu", "pass", "raise",
-    "return", "try", "while", "with", "yield",
+    "break", "call", "continue", "elif", "else", "except", "finally", "for", "if", "jump", "menu", "pass", "pick",
+    "raise", "return", "try", "while", "with", "yield",
 ];
 
 /// Statements that begin with who they are about.
-pub(crate) const ABOUT: &[&str] = &["actor", "animate", "clothes", "face", "look", "pose"];
+pub(crate) const ABOUT: &[&str] = &["actor", "animate", "clothes", "clock schedule", "face", "look", "pose"];
 
 /// How a line is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +110,10 @@ pub(crate) enum Reads {
     Story(usize),
     /// What the code of the project's own statement reads.
     Raw,
+    /// Something to pick, under `pick:`.
+    Pick,
+    /// A line under `clock slots:` or `clock schedule`.
+    Clock,
 }
 
 /// A line that begins a statement, with those its brackets go on over.
@@ -131,12 +139,16 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         out: Vec::new(),
         quoted: Token::String,
         python: registry.is_python(),
+        item: None,
     };
     // The indentation of the statement whose block is Python, or a screen.
     let mut python: Option<usize> = None;
     let mut screen: Option<usize> = None;
     // The same for a block that a project's own statement reads.
     let mut raw: Option<usize> = None;
+    // The indentation of each `pick` the line is in, and of its items.
+    let mut picks: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut clock: Option<usize> = None;
     while s.pos < source.len() {
         let indent = s.spaces();
         match s.peek() {
@@ -154,6 +166,8 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         python = python.filter(|i| indent > *i);
         screen = screen.filter(|i| indent > *i);
         raw = raw.filter(|i| indent > *i);
+        clock = clock.filter(|i| indent > *i);
+        picks.retain(|p| indent > p.0);
         let mut row = Row {
             start: s.pos,
             indent,
@@ -172,6 +186,26 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
                 s.put(start, Token::Keyword);
             }
             s.rest(true);
+            continue;
+        }
+        if picks.last_mut().is_some_and(|p| *p.1.get_or_insert(indent) == indent) {
+            row.reads = Reads::Pick;
+            rows.push(row);
+            let start = s.pos;
+            if s.word().is_some() {
+                s.put(start, Token::Speaker);
+            }
+            s.item = Some((OPTIONS, MARKS));
+            s.rest(false);
+            s.item = None;
+            continue;
+        }
+        if clock.is_some() {
+            row.reads = Reads::Clock;
+            rows.push(row);
+            s.item = Some((&["any", "from", "to"], LIGHTS));
+            s.rest(false);
+            s.item = None;
             continue;
         }
         if s.peek() == Some('$') {
@@ -224,13 +258,27 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
                 .push((*word, if control { Token::Control } else { Token::Keyword }));
         }
         s.pos = words[count - 1].end as usize;
-        if let Some(own) = registry.own_named(&texts[..count].join(" ")) {
+        if texts[0] == "pick" {
+            picks.push((indent, None));
+        }
+        let statement = texts[..count].join(" ");
+        if matches!(statement.as_str(), "clock slots" | "clock schedule") {
+            clock = Some(indent);
+            s.item = Some((&["from"], LIGHTS));
+        }
+        if let Some(own) = registry.own_named(&statement) {
             if own.raw() {
                 raw = Some(indent);
             }
             s.rest(false);
             continue;
         }
+        s.item = match statement.as_str() {
+            "place" => Some((place::OPTIONS, &[])),
+            "map open" => Some((&["noclose"], &[])),
+            "hud button" => Some((hud::OPTIONS, &[])),
+            _ => s.item,
+        };
         let last = texts[count - 1];
         let is_python = match texts[0] {
             "init" | "python" => {
@@ -250,7 +298,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
             "label" | "jump" | "call" => s.dotted(Token::Label),
             "define" | "default" | "screen" | "transform" | "style" => s.dotted(Token::Name),
             "scene" | "show" | "hide" | "image" => s.image(),
-            _ if ABOUT.contains(&last) => s.dotted(Token::Speaker),
+            _ if ABOUT.contains(&statement.as_str()) => s.dotted(Token::Speaker),
             _ => {}
         }
         if matches!(texts[0], "play" | "queue" | "voice") {
@@ -275,6 +323,7 @@ pub(crate) fn rows(source: &str, registry: &Registry) -> (Vec<(Span, Token)>, Ve
         );
         s.rest(expression);
         s.quoted = Token::String;
+        s.item = None;
     }
     (s.out, rows)
 }
@@ -287,6 +336,8 @@ struct Scanner<'a> {
     quoted: Token,
     /// All of it is Python.
     python: bool,
+    /// Words that only this line has: its options, and what they may be.
+    item: Option<(&'static [&'static str], &'static [&'static str])>,
 }
 
 impl Scanner<'_> {
@@ -436,10 +487,12 @@ impl Scanner<'_> {
                         "True" | "False" | "None" => Some(Token::Constant),
                         "if" => Some(Token::Control),
                         _ if field => None,
-                        _ if code && CONTROL.contains(&word) && !matches!(word, "call" | "jump" | "menu") => {
+                        _ if code && CONTROL.contains(&word) && !matches!(word, "call" | "jump" | "menu" | "pick") => {
                             Some(Token::Control)
                         }
                         _ if code && PYTHON.contains(&word) => Some(Token::Keyword),
+                        _ if !code && self.item.is_some_and(|i| i.0.contains(&word)) => Some(Token::Keyword),
+                        _ if !code && self.item.is_some_and(|i| i.1.contains(&word)) => Some(Token::Constant),
                         _ if !code && CLAUSES.contains(&word) => Some(Token::Keyword),
                         _ => None,
                     };
@@ -463,8 +516,12 @@ impl Scanner<'_> {
                     if word == "if" && depth == 0 && self.quoted == Token::Dialogue {
                         self.quoted = Token::String;
                     }
+                    let goes = matches!(word, "jump" | "call") && token == Some(Token::Keyword);
                     if let Some(token) = token {
-                        self.put(start, token);
+                        self.put(start, if goes { Token::Control } else { token });
+                    }
+                    if goes {
+                        self.dotted(Token::Label);
                     }
                 }
                 _ => {
@@ -727,6 +784,90 @@ mod tests {
         assert_eq!(
             pieces("menu:\n    \"Stay\" if a == \"b\":\n        pass\n")[1..4],
             [("\"Stay\"", Dialogue), ("if", Control), ("\"b\"", String)]
+        );
+        let clock = "clock slots:\n  \"A\" night from 6:30\nclock schedule rin:\n  any \"B\" at spot(\"C\") on \"D\" if x == 1\nr \"Hi\"\n";
+        assert_eq!(
+            pieces(clock),
+            [
+                ("clock", Keyword),
+                ("slots", Keyword),
+                ("\"A\"", String),
+                ("night", Constant),
+                ("from", Keyword),
+                ("6", Number),
+                ("30", Number),
+                ("clock", Keyword),
+                ("schedule", Keyword),
+                ("rin", Speaker),
+                ("any", Keyword),
+                ("\"B\"", String),
+                ("at", Keyword),
+                ("spot", Function),
+                ("\"C\"", String),
+                ("on", Keyword),
+                ("\"D\"", String),
+                ("if", Control),
+                ("1", Number),
+                ("r", Speaker),
+                ("\"Hi\"", Dialogue),
+            ]
+        );
+        let place = "place \"A\" map \"b\" at (1, x) refuse e \"No.\" jump home.in if icon\nmap open \"b\" noclose\n";
+        assert_eq!(
+            pieces(place),
+            [
+                ("place", Keyword),
+                ("\"A\"", String),
+                ("map", Keyword),
+                ("\"b\"", String),
+                ("at", Keyword),
+                ("1", Number),
+                ("refuse", Keyword),
+                ("\"No.\"", String),
+                ("jump", Control),
+                ("home.in", Label),
+                ("if", Control),
+                ("icon", Keyword),
+                ("map", Keyword),
+                ("open", Keyword),
+                ("\"b\"", String),
+                ("noclose", Keyword),
+            ]
+        );
+        let button = "hud button \"A\" key \"b\" call home.in if key\n";
+        assert_eq!(
+            pieces(button),
+            [
+                ("hud", Keyword),
+                ("button", Keyword),
+                ("\"A\"", String),
+                ("key", Keyword),
+                ("\"b\"", String),
+                ("call", Control),
+                ("home.in", Label),
+                ("if", Control),
+                ("key", Keyword),
+            ]
+        );
+        let nested = "pick:\n  rin mark look:\n    pick:\n      \"Cup\":\n        r \"Hi\"\n  mia area (1, x) if a:\n    r \"Hi\"\n";
+        assert_eq!(
+            pieces(nested),
+            [
+                ("pick", Control),
+                ("rin", Speaker),
+                ("mark", Keyword),
+                ("look", Constant),
+                ("pick", Control),
+                ("\"Cup\"", String),
+                ("r", Speaker),
+                ("\"Hi\"", Dialogue),
+                ("mia", Speaker),
+                ("area", Keyword),
+                ("1", Number),
+                ("if", Control),
+                ("r", Speaker),
+                ("\"Hi\"", Dialogue),
+            ]
         );
     }
 

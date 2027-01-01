@@ -1,0 +1,18 @@
+# A Renkatsu template: a short story in three places, with a clock, a map and
+# one character. Its files are in the folder beside this one.
+name = "Visual novel"
+description = "A short story in three places, with a clock, a map and choices."
+icon = "book"
+character = "Aki"
+
+[[map]]
+scene = "Scenes/Bedroom.rkscene"
+bundle = "map/scene/myroom.unity3d"
+
+[[map]]
+scene = "Scenes/Courtyard.rkscene"
+bundle = "map/scene/courtyard.unity3d"
+
+[[map]]
+scene = "Scenes/Library.rkscene"
+bundle = "map/scene/libraryroom.unity3d"

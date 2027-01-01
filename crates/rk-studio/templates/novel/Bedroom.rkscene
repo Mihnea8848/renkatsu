@@ -1,0 +1,160 @@
+format = 4
+name = "Bedroom"
+next_id = 11
+
+[[objects]]
+id = 1
+name = "Lights"
+visible = true
+kind = "folder"
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 2
+name = "Key light"
+parent = 1
+visible = true
+kind = "light"
+light = "character"
+from_camera = false
+angles = [0.0, 0.0]
+intensity = 0.85
+shadows = true
+color = [1.0, 1.0, 1.0]
+range = 10.0
+spot_angle = 30.0
+on_map = true
+on_characters = true
+with_map = true
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [20.0, 158.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 3
+name = "Effects"
+visible = true
+kind = "folder"
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 4
+name = "Colour filter"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "color_filter"
+blend = 0.0
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 5
+name = "Bloom"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "bloom"
+intensity = 0.4
+threshold = 0.6
+spread = 0.8
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 6
+name = "Ambient occlusion"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "ambient_occlusion"
+intensity = 1.0
+radius = 0.1
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 7
+name = "Vignette"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "vignette"
+intensity = 0.1
+blur = 0.2
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 8
+name = "Wide"
+visible = true
+kind = "camera"
+focal_length = 22.0
+near = 0.05
+far = 100.0
+
+[objects.transform]
+position = [2.2, 1.7, 3.0]
+rotation = [12.6, -140.8, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 9
+name = "Bookcase"
+visible = true
+kind = "flag"
+flag = "hotspot"
+shape = "box"
+size = [0.4, 1.6, 1.0]
+focal_length = 35.0
+
+[objects.transform]
+position = [-2.6, 1.2, 2.2]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 10
+name = "Bed"
+visible = true
+kind = "flag"
+flag = "hotspot"
+shape = "box"
+size = [3.0, 0.8, 1.4]
+focal_length = 35.0
+
+[objects.transform]
+position = [0.9, 0.45, -2.3]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]

@@ -205,7 +205,7 @@ pub const ACTIONS: [Def; 67] = [
     def(
         Action::Preferences,
         "preferences",
-        "Preferences",
+        "Editor Preferences",
         Group::Edit,
         &["Ctrl+Comma"],
     ),

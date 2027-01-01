@@ -1,0 +1,204 @@
+format = 4
+name = "Library"
+next_id = 14
+
+[[objects]]
+id = 1
+name = "Lights"
+visible = true
+kind = "folder"
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 2
+name = "Key light"
+parent = 1
+visible = true
+kind = "light"
+light = "character"
+from_camera = false
+angles = [0.0, 0.0]
+intensity = 0.85
+shadows = true
+color = [1.0, 1.0, 1.0]
+range = 10.0
+spot_angle = 30.0
+on_map = true
+on_characters = true
+with_map = true
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [20.0, 158.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 3
+name = "Effects"
+visible = true
+kind = "folder"
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 4
+name = "Colour filter"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "color_filter"
+blend = 0.0
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 5
+name = "Bloom"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "bloom"
+intensity = 0.4
+threshold = 0.6
+spread = 0.8
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 6
+name = "Ambient occlusion"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "ambient_occlusion"
+intensity = 1.0
+radius = 0.1
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 7
+name = "Vignette"
+parent = 3
+visible = true
+kind = "effect"
+
+[objects.effect]
+type = "vignette"
+intensity = 0.1
+blur = 0.2
+
+[objects.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 8
+name = "Wide"
+visible = true
+kind = "camera"
+focal_length = 22.0
+near = 0.05
+far = 100.0
+
+[objects.transform]
+position = [0.5, 1.55, 4.3]
+rotation = [7.1, -168.2, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 9
+name = "Close"
+visible = true
+kind = "camera"
+focal_length = 35.0
+near = 0.05
+far = 100.0
+
+[objects.transform]
+position = [0.9, 1.35, 2.5]
+rotation = [3.7, 168.7, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 10
+name = "Aisle"
+visible = true
+kind = "flag"
+flag = "action_spot"
+shape = "point"
+size = [1.0, 1.0, 1.0]
+focal_length = 35.0
+
+[objects.transform]
+position = [1.3, 0.0, 1.0]
+rotation = [0.0, -14.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 11
+name = "Counter"
+visible = true
+kind = "flag"
+flag = "hotspot"
+shape = "box"
+size = [1.5, 0.74, 3.2]
+focal_length = 35.0
+
+[objects.transform]
+position = [2.9, 0.43, 0.6]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 12
+name = "Shelf"
+visible = true
+kind = "flag"
+flag = "hotspot"
+shape = "box"
+size = [2.4, 2.1, 0.4]
+focal_length = 35.0
+
+[objects.transform]
+position = [-2.13, 1.1, -0.69]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]
+
+[[objects]]
+id = 13
+name = "Door"
+visible = true
+kind = "flag"
+flag = "hotspot"
+shape = "box"
+size = [0.3, 2.2, 2.0]
+focal_length = 35.0
+
+[objects.transform]
+position = [4.0, 1.15, -3.2]
+rotation = [0.0, 0.0, 0.0]
+scale = [1.0, 1.0, 1.0]

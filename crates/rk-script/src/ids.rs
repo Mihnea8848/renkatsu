@@ -109,6 +109,10 @@ fn key(ast: &Ast, id: NodeId) -> String {
             "menu",
             items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>().join("\0"),
         ),
+        NodeKind::Pick { items } => (
+            "pick",
+            items.iter().map(|i| i.target.text()).collect::<Vec<_>>().join("\0"),
+        ),
         NodeKind::If { entries } => (
             "if",
             entries

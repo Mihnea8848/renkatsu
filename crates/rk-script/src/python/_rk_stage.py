@@ -202,6 +202,11 @@ class Stage(RevertableObject):
         # Prop name to (shown, place or None).
         self.props = RevertableDict()
         self.map_time = None
+        # The time of day the story chose, by name, or None for the clock's.
+        self.daytime = None
+        # Names of the project's, over the time of day.
+        self.weather = None
+        self.event = None
         # (section, to, looping, playing): the Timeline from the marker
         # `section` to the marker `to` (None for the next one), or None.
         self.timeline = None
@@ -238,6 +243,8 @@ class Stage(RevertableObject):
             "doors": dict(self.doors),
             "props": { k : { "shown": shown, "at": at } for k, (shown, at) in self.props.items() },
             "map_time": self.map_time,
+            "weather": self.weather,
+            "event": self.event,
             "timeline": None if self.timeline is None else dict(zip(("section", "to", "looping", "playing"), self.timeline)),
         }
 
@@ -280,7 +287,7 @@ def scene(stage, name):
     """`scene`: what is shown goes, and the scene `name` (or none) opens as
     saved, its Timeline stopped."""
 
-    kept = { k : stage.__dict__[k] for k in ("pictures", "attributes", "moved", "cameras", "clock", "shown") }
+    kept = { k : stage.__dict__[k] for k in ("pictures", "attributes", "moved", "cameras", "clock", "shown", "daytime", "weather", "event") }
     stage.__init__()
     for k, v in kept.items():
         setattr(stage, k, v)
@@ -454,6 +461,29 @@ def map_time(stage, f):
     stage.map_time = one_of(f["time"], ("day", "evening", "night"), "the map time")
 
 
+def daytime(stage, f):
+    import _rk_clock
+
+    stage.daytime = _shown(f, "time", "time of day")
+    if _rk_clock.has(stage.daytime):
+        # It has a light for the map, as when the clock moves.
+        stage.map_time = None
+
+
+def weather(stage, f):
+    stage.weather = _shown(f, "weather", "weather")
+
+
+def event(stage, f):
+    stage.event = _shown(f, "event", "event")
+
+
+def _shown(f, field, kind):
+    if "over" in f:
+        number(f["over"], "over")
+    return None if f.get("off") else name(f[field], kind)
+
+
 def timeline_play(stage, f):
     to = name(f["to"], "marker") if "to" in f else None
     stage.timeline = (name(f["from"], "marker"), to, bool(f.get("loop")), True)
@@ -523,6 +553,9 @@ STATEMENTS = {
     "door": door,
     "prop": prop,
     "map time": map_time,
+    "daytime": daytime,
+    "weather": weather,
+    "event": event,
     "clothes": clothes,
     "pose": pose,
     "animate": animate,
@@ -531,12 +564,16 @@ STATEMENTS = {
 }
 
 
-def statement(stage, name, fields):
+def statement(stage, name, fields, at_once=False):
     """Runs a Renkatsu statement on the stage. Gives its fields as JSON,
-    for the host to blend or move by."""
+    for the host to blend or move by. `at_once`: nothing blends, as when
+    the game skips."""
 
     STATEMENTS[name](stage, fields)
-    return json.dumps({ k : v.name if isinstance(v, Spot) else v for k, v in fields.items() }, sort_keys=True)
+    values = { k : v.name if isinstance(v, Spot) else v for k, v in fields.items() }
+    if at_once:
+        values["over"] = 0
+    return json.dumps(values, sort_keys=True)
 
 
 def ensure(store, log):
@@ -548,6 +585,9 @@ def ensure(store, log):
     # A save made before stories had sound.
     if "sound" not in stage.__dict__:
         stage.sound = RevertableDict()
+    for field in ("daytime", "weather", "event"):
+        if field not in stage.__dict__:
+            setattr(stage, field, None)
     # And one made before they had 2D pictures.
     import _rk_pictures
     _rk_pictures.stage_fields(stage)
@@ -555,8 +595,8 @@ def ensure(store, log):
     log.trackers[store.__name__].ever_been_changed.add("_stage")
 
 
-def snapshot(store, sound, pictures):
+def snapshot(store, **parts):
     """The stage of `store` as JSON, for the host (crate::stage::Stage)."""
 
-    return json.dumps(dict(store.__dict__["_stage"].snapshot(), sound=sound, pictures=pictures), sort_keys=True,
-                      allow_nan=False)
+    stage = store.__dict__["_stage"].snapshot()
+    return json.dumps(dict(stage, **parts), sort_keys=True, allow_nan=False)

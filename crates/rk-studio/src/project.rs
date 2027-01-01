@@ -59,6 +59,8 @@ pub const SCENES: &str = "Scenes";
 pub const SOUNDS: &str = crate::scene_sound::SOUNDS;
 /// The story's scripts.
 pub const STORY: &str = "Story";
+/// One file for each time of day (`crate::daytimes`).
+pub const DAYTIMES: &str = "Times of Day";
 /// The project's own Python files, which the story can import.
 pub const SCRIPTS: &str = "Scripts";
 /// The extension of a scene file.
@@ -89,6 +91,17 @@ fn is_project_file(path: &Path) -> bool {
     path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
+/// Where a file is that the project names, or none for one that is not in
+/// it: an absolute path, one with `..`, or a link that leads out.
+pub(crate) fn file_inside(root: &Path, file: &str) -> Option<PathBuf> {
+    use std::path::Component::{CurDir, Normal};
+    let path = root.join(file);
+    let steps = Path::new(file).components().all(|c| matches!(c, Normal(_) | CurDir));
+    let real = (path.canonicalize(), root.canonicalize());
+    let leaves = matches!(real, (Ok(path), Ok(root)) if !path.starts_with(&root));
+    (steps && !leaves).then_some(path)
+}
+
 /// The project files in a folder, by name.
 fn project_files(root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(root)
@@ -116,7 +129,7 @@ pub struct Character {
 }
 
 /// What the project file holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectFile {
     pub format: u32,
     pub name: String,
@@ -145,7 +158,7 @@ pub struct ProjectFile {
 /// How a project plays as a game, set in the Project Settings window.
 /// What the game's own settings menu changes is the player's, kept in
 /// the save folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GameSettings {
     /// The game's version, as its players see it.
@@ -167,6 +180,26 @@ pub struct GameSettings {
     /// their accent colour.
     pub theme: String,
     pub accent: String,
+    /// How things to pick are marked (`rk_script::gui::MARKS`).
+    pub marks: String,
+    /// When things to pick and characters are outlined
+    /// (`rk_script::pick::HIGHLIGHTS`).
+    pub highlights: [String; 2],
+    /// How that looks (`rk_script::gui::HIGHLIGHT_LOOKS`), and what shows of
+    /// it behind other things (`rk_script::gui::BEHIND`).
+    pub highlight_look: String,
+    pub highlight_behind: String,
+    /// How places on a map look (`rk_script::gui::PLACES`).
+    pub places: String,
+    /// How large they are, in percent.
+    pub place_size: u32,
+    /// The time and the buttons on the game's screen: whether the time is
+    /// there, and how large they are, in percent.
+    pub hud_clock: bool,
+    pub hud_size: u32,
+    /// Seconds from one time of day to the next, where the story does not
+    /// say.
+    pub daytime_fade: f32,
 }
 
 impl Default for GameSettings {
@@ -181,6 +214,15 @@ impl Default for GameSettings {
             volumes: [80, 80, 100],
             theme: rk_script::gui::THEMES[0].to_owned(),
             accent: rk_script::gui::ACCENT.to_owned(),
+            marks: rk_script::gui::MARKS[0].to_owned(),
+            highlights: rk_script::gui::HIGHLIGHTS.map(str::to_owned),
+            highlight_look: rk_script::gui::HIGHLIGHT_LOOKS[0].to_owned(),
+            highlight_behind: rk_script::gui::BEHIND[0].to_owned(),
+            places: rk_script::gui::PLACES[0].to_owned(),
+            place_size: 100,
+            hud_clock: true,
+            hud_size: 100,
+            daytime_fade: 1.5,
         }
     }
 }
@@ -219,7 +261,7 @@ struct SceneFile {
     scene: Scene,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     /// The project folder.
     pub root: PathBuf,
@@ -748,6 +790,30 @@ impl Project {
             self.file.cover = Some(new);
             changed = true;
         }
+        let mut daytimes = Vec::new();
+        files_below(&self.root.join(DAYTIMES), &mut daytimes);
+        for path in daytimes {
+            if !crate::daytimes::is_file(&path) {
+                continue;
+            }
+            let Ok(mut changes) = crate::daytimes::read(&path) else {
+                continue;
+            };
+            if changes.retarget(to) {
+                crate::daytimes::write(&path, &changes)?;
+            }
+        }
+        self.change_scenes(&mut |scene| scene.retarget(to))?;
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Changes the scenes on the disk, and writes those for which `change`
+    /// says that it did. Gives how many.
+    pub fn change_scenes(&self, change: &mut dyn FnMut(&mut Scene) -> bool) -> Result<usize> {
+        let mut changed = 0;
         let mut scenes = Vec::new();
         files_below(&self.root.join(SCENES), &mut scenes);
         for path in scenes {
@@ -766,7 +832,8 @@ impl Project {
             if let Some(sequence) = &sequence {
                 file.scene.sequence = sequence.clone();
             }
-            if file.scene.retarget(to) {
+            if change(&mut file.scene) {
+                changed += 1;
                 std::fs::write(&path, toml::to_string(&file)?)
                     .with_context(|| format!("writing {}", path.display()))?;
                 if sequence.is_some_and(|s| s != file.scene.sequence) {
@@ -774,10 +841,7 @@ impl Project {
                 }
             }
         }
-        if changed {
-            self.save()?;
-        }
-        Ok(())
+        Ok(changed)
     }
 
     /// Forgets the names of cards that are gone from the project.
@@ -1163,7 +1227,15 @@ impl Project {
     /// card with the same file name gets a number. Returns the card's path
     /// relative to the project. The project file is not written.
     pub fn import_card(&mut self, source: &Path, name: &str) -> Result<String> {
-        let file = self.copy_in(source, CHARACTERS)?;
+        let file = self.copy_in(source, None, CHARACTERS)?;
+        self.list_character(&file, name);
+        Ok(file)
+    }
+
+    /// Imports a card whose file takes the name of its character, for a
+    /// story that names the file.
+    pub fn import_card_as(&mut self, source: &Path, name: &str) -> Result<String> {
+        let file = self.copy_in(source, Some(name), CHARACTERS)?;
         self.list_character(&file, name);
         Ok(file)
     }
@@ -1195,7 +1267,7 @@ impl Project {
     /// Copies an outfit file into the project's outfits, as cards are
     /// copied. Returns its path relative to the project.
     pub fn import_outfit(&mut self, source: &Path) -> Result<String> {
-        self.copy_in(source, OUTFITS)
+        self.copy_in(source, None, OUTFITS)
     }
 
     /// The outfit files the project owns, relative to it, by file name.
@@ -1213,7 +1285,7 @@ impl Project {
     /// Copies a card or outfit into a folder of the project. A file that is
     /// already there, byte for byte, is not copied again; another with the
     /// same name gets a number.
-    fn copy_in(&self, source: &Path, folder: &str) -> Result<String> {
+    fn copy_in(&self, source: &Path, name: Option<&str>, folder: &str) -> Result<String> {
         let bytes = std::fs::read(source).with_context(|| format!("reading {}", source.display()))?;
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let own = rk_chara::import::renkatsu::EXTENSION;
@@ -1222,7 +1294,7 @@ impl Project {
         } else {
             "png"
         };
-        self.write_in(&bytes, &file_name(&stem), kind, folder)
+        self.write_in(&bytes, &file_name(name.unwrap_or(&stem)), kind, folder)
     }
 
     fn write_in(&self, bytes: &[u8], stem: &str, kind: &str, folder: &str) -> Result<String> {

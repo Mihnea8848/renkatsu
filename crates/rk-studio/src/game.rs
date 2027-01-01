@@ -8,25 +8,33 @@
 //! was being edited, with its history, is put aside at the start and comes
 //! back as it was when the game stops.
 
+mod places;
+
 use std::collections::{BTreeSet, HashSet};
 
+use eframe::wgpu;
 use egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use rk_script::stage::Daytime;
 use rk_script::transition::{Change, Layer};
+use rk_script::ui::{Behind, Thing};
 use rk_script::{Ending, Event, Interaction, Message, RemoteStory, Reply, Script, TimelineWait, TrustList};
 
 use crate::camera::ViewCamera;
+use crate::glide::Lit;
 use crate::keymap::Action;
 use crate::pictures::{Board, Frame as Frame2d};
+use crate::pointing::{Sight, Spots};
 use crate::scene::{Document, ObjectId, Scene};
 use crate::screens::{Answer, Hears, Screens};
 use crate::state::{Command, Playback, State};
 use crate::story::StoryView;
-use crate::story_sound::StorySound;
+use crate::story_sound::{Background, StorySound};
 use crate::timeline::time::{play_shape, Press};
 use crate::transitions::{Drawn, Frame, Transitions};
 use crate::widgets::{self, bar_divider, flat_button, glyph, hair_v, icon_button};
 use crate::Look;
+use places::MovePlaces;
 
 /// What was being edited, put aside while the game plays.
 struct Kept {
@@ -82,6 +90,12 @@ pub struct Game {
     waiting: Option<Waiting>,
     screens: Screens,
     transitions: Transitions,
+    /// The time of day that shows, and what is over it: a time the clock
+    /// lacks, a weather and an event.
+    daytime: (Option<Daytime>, [Option<String>; 3]),
+    /// The picture passes into that of another light, not by a transition
+    /// of the story.
+    relights: bool,
     /// The 2D pictures; none while the 3D view shows as it is.
     look: Option<Look2d>,
     board: Board,
@@ -113,6 +127,7 @@ pub struct Game {
     menu: bool,
     /// What was said to be wrong already.
     told: BTreeSet<String>,
+    places: MovePlaces,
 }
 
 /// The 2D pictures as the story told them last.
@@ -178,6 +193,12 @@ impl Game {
         (&self.kept.doc, &self.kept.saved)
     }
 
+    /// Gives a time of day another name in the scene put aside.
+    pub fn rename_daytime(&mut self, old: &str, new: &str) {
+        self.kept.doc.rename_daytime(old, new);
+        crate::daytimes::rename(&mut self.kept.saved.daytimes, old, new);
+    }
+
     /// Swaps the edited scene with the game's, in the state's hands.
     pub fn swap(&mut self, st: &mut State) {
         std::mem::swap(&mut self.kept.doc, &mut st.doc);
@@ -197,6 +218,47 @@ impl Game {
         sound.effects *= v.of("sfx");
         sound.ambience *= v.of("sfx");
         sound.voices *= v.of("voice");
+    }
+
+    /// The outlines of what the player can click, in the 3D view. Those
+    /// that look the same are one.
+    fn outlines(&self, scene: &Scene, screen: Rect, ppp: f32) -> Vec<crate::live::Outline> {
+        let Some(waiting) = &self.waiting else {
+            return Vec::new();
+        };
+        let unit = crate::screens::unit(&waiting.ui, screen) * ppp;
+        let mut all: Vec<crate::live::Outline> = Vec::new();
+        for o in &self.screens.outlined {
+            let found = match &o.thing {
+                Thing::Tag(tag) => crate::story::actor(scene, tag),
+                Thing::Name(name) => crate::story::pickable(scene, name),
+                Thing::Area(_) => None,
+            };
+            let Some(id) = found.filter(|id| scene.shown(*id)) else {
+                continue;
+            };
+            let [color, edge, fill] = [o.line, o.edge, o.fill].map(|c| c.map(|v| f32::from(v) / 255.0));
+            let behind = match o.behind {
+                Behind::Hidden => 0.0,
+                Behind::Fainter => 0.35,
+                Behind::Visible => 1.0,
+            };
+            let same = |a: &crate::live::Outline| (a.color, a.edge, a.fill, a.behind) == (color, edge, fill, behind);
+            match all.iter_mut().find(|a| same(a)) {
+                Some(same) => same.objects.push(id),
+                None => all.push(crate::live::Outline {
+                    objects: vec![id],
+                    color,
+                    edge,
+                    fill,
+                    width: OUTLINE * unit,
+                    edge_width: EDGE * unit,
+                    behind,
+                    in_game: true,
+                }),
+            }
+        }
+        all
     }
 
     /// Answers the story, once for each time it waits.
@@ -284,6 +346,43 @@ impl Game {
         Some(Reply::Shown { part, whole })
     }
 
+    /// Passes from the light the scene had to that it has now, over
+    /// `seconds`: bit by bit, or, where that can not be, by a fade from the
+    /// `picture` shown last.
+    fn relight(
+        &mut self,
+        st: &mut State,
+        ctx: &egui::Context,
+        from: Lit,
+        picture: Option<wgpu::TextureView>,
+        seconds: f64,
+    ) {
+        let Some(live) = st.live.as_mut() else { return };
+        if seconds <= 0.0 {
+            if std::mem::take(&mut self.relights) {
+                self.transitions.end(Layer::Picture);
+            }
+            return live.end_glide();
+        }
+        if live.glide(st.doc.scene(), from, seconds as f32) {
+            return;
+        }
+        let fade = Change::Dissolve {
+            seconds,
+            from: Box::new(Change::Old),
+            to: Box::new(Change::New),
+            pace: Default::default(),
+        };
+        let frame = Frame {
+            ctx,
+            gpu: live.gpu(),
+            picture,
+        };
+        let changes = [(Layer::Picture, fade)].into();
+        self.transitions.start(changes, &frame, self.drawn.as_ref(), true);
+        self.relights = true;
+    }
+
     /// Goes on from what waits for a click. A wait for the Timeline takes
     /// it to where the wait would have ended.
     fn go_on(&mut self, st: &mut State, reply: Reply) {
@@ -342,6 +441,8 @@ impl Game {
         let kept = self.kept;
         st.doc = kept.doc;
         st.saved = kept.saved;
+        // Their files may have changed meanwhile.
+        st.read_daytimes();
         st.clock = kept.clock;
         st.playback = match kept.playback {
             Playback::Playing => Playback::Paused,
@@ -356,6 +457,7 @@ impl Game {
         st.audio.stop_all();
         st.audio.channels(|c| c.clear());
         if let Some(live) = st.live.as_mut() {
+            live.end_glide();
             if !same {
                 live.reset();
             }
@@ -374,7 +476,8 @@ impl Game {
     /// Starts the story again from a save. The one that plays goes on until
     /// that shows.
     fn load(&mut self, st: &mut State, file: &std::path::Path) {
-        let mut command = player(st, self.once);
+        let edited = self.view.edited().unwrap_or(st.doc.scene());
+        let mut command = player(st, edited, self.once);
         command.arg("--load").arg(file);
         match RemoteStory::start(command) {
             Ok(story) => self.replace(|game| &mut game.loading, Some(story)),
@@ -385,11 +488,13 @@ impl Game {
     /// Goes to the main menu, with a new story. What shows stays until that
     /// is there. Gives why it could not.
     fn main_menu(&mut self, st: &mut State) -> Result<(), String> {
-        let mut command = player(st, self.once);
+        let edited = self.view.edited().unwrap_or(st.doc.scene());
+        let mut command = player(st, edited, self.once);
         command.arg("--menu").arg("--again");
         let story = RemoteStory::start(command).map_err(|e| e.to_string())?;
         self.replace(|game| &mut game.loading, None);
         self.replace(|game| &mut game.story, story);
+        self.places.anew();
         self.waiting.iter_mut().for_each(|w| w.answered = true);
         self.pictures.clear();
         self.menu_next = true;
@@ -419,6 +524,7 @@ impl Game {
                 Message::Event(Event::Interact { .. }) => {
                     let story = self.loading.take()?;
                     self.replace(|game| &mut game.story, story);
+                    self.places.anew();
                     self.sound.settle(&mut st.audio);
                     self.waiting = None;
                     self.transitions.clear();
@@ -671,7 +777,7 @@ fn line_now(script: &Script, file: &str, line: u32, text: &str) -> u32 {
 /// Starts the game in this window.
 pub fn launch_at(st: &mut State, entry: Entry, once: bool) {
     let Some(script) = read(st) else { return };
-    let mut command = player(st, once);
+    let mut command = player(st, st.doc.scene(), once);
     match &entry {
         Entry::Start => {
             command.arg("--menu");
@@ -700,14 +806,20 @@ pub fn launch_at(st: &mut State, entry: Entry, once: bool) {
     show_story(st, story, script.actor_tags(), from_start, once);
 }
 
-/// The command that runs the project's story.
-fn player(st: &State, once: bool) -> std::process::Command {
+/// The command that runs the project's story, with `edited` the scene open
+/// in the editor.
+fn player(st: &State, edited: &Scene, once: bool) -> std::process::Command {
     let mut command = crate::player::host(&st.project.root);
     if once {
         command.arg("--trust-once");
     }
     if let Some(folder) = saves(st) {
         command.arg("--saves").arg(folder);
+    }
+    let open = crate::story::scene_name(&st.project.file.scene);
+    let hotspots = rk_script::Hotspots::from([(open, crate::story::hotspots(edited))]);
+    if let Ok(hotspots) = serde_json::to_string(&hotspots) {
+        command.arg("--hotspots").arg(hotspots);
     }
     if st.own_window {
         command.arg("--window");
@@ -767,8 +879,13 @@ pub fn fullscreen(st: &State) -> Option<bool> {
 /// Puts what is edited aside and shows the game `story` runs.
 fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from_start: bool, once: bool) {
     let scene = st.doc.scene().clone();
+    let mut doc = Document::new(scene.clone());
+    doc.times = st.doc.times.clone();
+    for category in crate::daytimes::Category::ALL {
+        doc.times.pick(category, None);
+    }
     let kept = Kept {
-        doc: std::mem::replace(&mut st.doc, Document::new(scene.clone())),
+        doc: std::mem::replace(&mut st.doc, doc),
         saved: st.saved.clone(),
         playback: st.playback,
         clock: st.clock,
@@ -807,6 +924,8 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         waiting: None,
         screens: Screens::new(st.project.root.clone()),
         transitions: Transitions::new(st.project.root.clone()),
+        daytime: Default::default(),
+        relights: false,
         look: None,
         board: Board::new(st.project.root.clone()),
         drawn: None,
@@ -816,6 +935,7 @@ fn show_story(st: &mut State, story: RemoteStory, actors: BTreeSet<String>, from
         building: true,
         menu: false,
         told: BTreeSet::new(),
+        places: MovePlaces::default(),
     });
 }
 
@@ -963,16 +1083,21 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 if let Some(last) = game.last.take().filter(|_| changes.is_empty()) {
                     changes.insert(Layer::All, *last);
                 }
+                let picture = game.board.shown().or_else(|| st.live.as_ref()?.shown());
+                let pictured = changes.keys().any(|layer| *layer != Layer::Screens);
+                if pictured {
+                    game.relights = false;
+                }
                 if let Some(live) = st.live.as_ref() {
                     let frame = Frame {
                         ctx,
                         gpu: live.gpu(),
-                        picture: game.board.shown().or_else(|| live.shown()),
+                        picture: picture.clone(),
                     };
                     game.transitions.start(changes, &frame, game.drawn.as_ref(), again);
                 }
+                let lit = st.live.as_ref().map(|live| live.lit(st.doc.scene()));
                 game.volumes = ui.volumes.clone();
-                game.sound.apply(&mut st.audio, &commands, &stage.sound);
                 game.speaker = stage.sound.speaker.clone();
                 // A sound that can not play is told to the story as well.
                 game.hears |= commands.iter().any(|c| matches!(c, rk_script::Command::Sound(_)));
@@ -982,6 +1107,24 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                 let none = BTreeSet::new();
                 let actors = if ui.main_menu { &none } else { &game.actors };
                 let shown = game.view.apply(st, &stage, actors, &commands);
+                let over = [&stage.daytime_over, &stage.weather, &stage.event].map(Clone::clone);
+                let daytime = (stage.daytime.clone(), over);
+                let usual = f64::from(st.project.file.game.daytime_fade);
+                let moved = std::mem::replace(&mut game.daytime, daytime.clone()) != daytime;
+                let over = match shown.changed || game.waiting.is_none() {
+                    // Nobody has seen another light yet.
+                    true => Some(0.0),
+                    false => crate::story::fade(&commands, moved, usual),
+                };
+                let background = Background {
+                    sound: game.view.background.clone(),
+                    paused: false,
+                };
+                game.sound.set_background(background, over.unwrap_or(0.0));
+                game.sound.apply(&mut st.audio, &commands, &stage.sound);
+                if let (Some(over), Some(lit)) = (over, lit) {
+                    game.relight(st, ctx, lit, picture, if pictured { 0.0 } else { over });
+                }
                 game.building |= shown.changed;
                 for warning in shown.warnings {
                     if game.told.insert(warning.clone()) {
@@ -1012,6 +1155,7 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
                     heard,
                     answered: false,
                 });
+                game.places.shows(&mut game.screens);
             }
             Message::Event(Event::Saved(saved)) if game.leaves => match saved {
                 Ok(save) => {
@@ -1073,22 +1217,26 @@ pub fn frame(ctx: &egui::Context, st: &mut State) {
     st.game = Some(game);
 }
 
+fn pressed(ctx: &egui::Context, st: &State, action: Action) -> bool {
+    let chords = st.keys.chords(action);
+    ctx.input_mut(|i| chords.iter().any(|c| i.consume_key(c.modifiers(), c.key)))
+}
+
 /// The keys while the game plays: all are the game's but the one that
 /// stops it, and those of a script that is written meanwhile.
 pub fn keys(ctx: &egui::Context, st: &mut State) {
-    let pressed = |action| {
-        let chords = st.keys.chords(action).to_vec();
-        ctx.input_mut(|i| chords.iter().any(|c| i.consume_key(c.modifiers(), c.key)))
-    };
-    if pressed(Action::StopGame) {
+    if pressed(ctx, st, Action::StopGame) {
         return stop(st, false);
+    }
+    if !ctx.text_edit_focused() && places::keys(ctx, st) {
+        return;
     }
     if st.focus != crate::panels::Panel::Story || !ctx.text_edit_focused() {
         return;
     }
-    if pressed(Action::Save) {
+    if pressed(ctx, st, Action::Save) {
         st.run(Command::SaveScript);
-    } else if pressed(Action::PlayGameLine) {
+    } else if pressed(ctx, st, Action::PlayGameLine) {
         if let Some(begin) = st.story.begin_here() {
             stop(st, false);
             start(st, begin);
@@ -1096,13 +1244,17 @@ pub fn keys(ctx: &egui::Context, st: &mut State) {
     }
 }
 
+/// How wide the game's controls are while none plays.
+pub const BAR: f32 = 69.0;
+
 /// The game's own controls, right of the scene's in the top bar: Play
 /// with a small controller, which pauses while the game plays, then stop
-/// and start over, and an arrow for where to start.
-pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
+/// and start over, and an arrow for where to start. `from` is the middle
+/// of the divider before them; gives where the one after them is.
+pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, from: Pos2) -> f32 {
     let t = &k.t;
-    let y = center.y.round();
-    let first = Pos2::new((center.x + 92.0).round(), y);
+    let y = from.y.round();
+    let first = Pos2::new((from.x + 26.0).round(), y);
     let cell = Vec2::new(30.0, k.d.row + 2.0);
     let button = |ui: &Ui, x: f32, width: f32, id: &str, tip: String| {
         let rect = Rect::from_center_size(Pos2::new(x, y), Vec2::new(width, cell.y));
@@ -1143,12 +1295,14 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         let resp = button(ui, x + 38.0, cell.x, "stop", st.keys.tip("Stop game", Action::StopGame));
         play_shape(&p, Pos2::new(x + 38.0, y), Press::Stop, 1.0, t.stop);
         if resp.clicked() {
-            return stop(st, false);
+            stop(st, false);
+            return x + 66.0 + BAR - 26.0;
         }
         let resp = button(ui, x + 70.0, cell.x, "restart", "Restart game".to_owned());
         glyph(&p, k, Pos2::new(x + 70.0, y), icon::ARROW_CLOCKWISE, 17.0, t.text);
         if resp.clicked() {
-            return restart(st);
+            restart(st);
+            return x + 66.0 + BAR - 26.0;
         }
         x += 66.0;
     }
@@ -1161,7 +1315,8 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         10.0,
         t.text_dim,
     );
-    hair_v(&p, arrow.rect.right() + 6.0, y - 9.0, y + 9.0, t.border);
+    let end = arrow.rect.right() + 6.0;
+    hair_v(&p, end, y - 9.0, y + 9.0, t.border);
     let mut from = None;
     egui::Popup::menu(&arrow).show(|ui| {
         ui.set_min_width(210.0);
@@ -1203,6 +1358,7 @@ pub fn bar(ui: &mut Ui, k: &Look, st: &mut State, center: Pos2) {
         stop(st, false);
         start(st, begin);
     }
+    end
 }
 
 /// The largest rectangle of a size's shape in the middle of `full`.
@@ -1300,6 +1456,9 @@ fn header(ui: &mut Ui, k: &Look, st: &mut State, bar: Rect) {
             }
         });
     });
+    if let Some(game) = &mut st.game {
+        places::button(&mut right, k, game);
+    }
     let name = match st.game.as_ref().map(|g| g.view.shown()) {
         Some(rel) if !rel.is_empty() => crate::project::Project::scene_name(rel).to_owned(),
         _ => String::new(),
@@ -1337,10 +1496,21 @@ pub fn fill(ui: &mut Ui, k: &Look, st: &mut State) {
 /// it.
 fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
     ui.painter().rect_filled(full, 0.0, Color32::BLACK);
+    let ppp = ui.ctx().pixels_per_point();
     let area = ui.interact(full, ui.id().with("game screen"), Sense::CLICK | Sense::DRAG);
     if let Some(live) = st.live.as_mut() {
         live.smooth_edges = st.settings.smooth_edges;
-        live.outline = None;
+        let outlines = st.game.as_ref().map(|g| g.outlines(st.doc.scene(), screen, ppp));
+        live.outlines = outlines.unwrap_or_default();
+    }
+    let paused = st.game.as_ref().is_none_or(Game::paused);
+    let dt = if paused {
+        0.0
+    } else {
+        ui.input(|i| i.stable_dt).min(0.1)
+    };
+    if let Some(live) = st.live.as_mut() {
+        live.pass(dt);
     }
     crate::viewport::live_picture(ui, st, screen);
     if let Some(mut game) = st.game.take() {
@@ -1350,12 +1520,9 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
             let content = st.scripted || st.games.ready(&mods).is_some() || st.content_failed();
             game.building = !content || st.live.as_ref().is_some_and(|live| live.arriving());
         }
-        let dt = if game.paused() {
-            0.0
-        } else {
-            ui.input(|i| i.stable_dt).min(0.1)
-        };
-        game.transitions.tick(dt as f64, game.building);
+        // A map in its new light, too, is faded to once it is there.
+        let waits = game.building || st.live.as_ref().is_some_and(|live| live.map_arrives());
+        game.transitions.tick(dt as f64, waits);
         if game.building && game.transitions.holds() {
             hold(ui, k, st, &mut game, screen);
         } else if game.building {
@@ -1377,6 +1544,11 @@ fn picture(ui: &mut Ui, k: &Look, st: &mut State, full: Rect, screen: Rect) {
         st.game = Some(game);
     }
 }
+
+/// How wide the outline of what is pointed at is, in pixels of the game's
+/// own screen.
+const OUTLINE: f32 = 5.5;
+const EDGE: f32 = 3.0;
 
 /// Seconds the old picture waits for the new scene before the game says
 /// that it loads.
@@ -1429,6 +1601,7 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
         true => Hears::Soon,
         false => Hears::Yes,
     };
+    let outlined = game.screens.outlined.clone();
     // The 2D pictures and the 3D view, as one. A transition shows them
     // itself.
     let mut board = None;
@@ -1441,6 +1614,19 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
             scene: live.shown(),
             lay: &mut |node, space| screens.piece(ui, k, node, space, unit),
         };
+        let faded = |[r, g, b, a]: [u8; 4]| [r, g, b, 255].map(|c| f32::from(c) * f32::from(a) / (255.0 * 255.0));
+        let pictured = outlined.iter().filter_map(|o| match &o.thing {
+            Thing::Tag(tag) => Some(crate::pictures::Outline {
+                tag: tag.clone(),
+                color: faded(o.line),
+                edge: faded(o.edge),
+                fill: faded(o.fill),
+                width: OUTLINE,
+                edge_width: EDGE,
+            }),
+            _ => None,
+        });
+        game.board.outlines = pictured.collect();
         let view = game.board.draw(live.gpu(), &look.pictures, frame, size);
         if !game.transitions.active() {
             lay(ui, (game.board.show(live.gpu(), &view), rect));
@@ -1449,6 +1635,23 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
     } else {
         game.board.forget();
     }
+    let things = waiting.ui.things();
+    game.screens.spots = if things.is_empty() {
+        Spots::default()
+    } else {
+        let sight = Sight {
+            live: st.live.as_ref(),
+            scene: st.doc.scene(),
+            board: game.look.is_some().then_some(&game.board),
+            screen: ui.max_rect(),
+            unit: crate::screens::unit(&waiting.ui, ui.max_rect()),
+            pixels_per_point: ui.ctx().pixels_per_point(),
+        };
+        let over = area.contains_pointer().then(|| ui.input(|i| i.pointer.latest_pos()));
+        sight.find(&things, over.flatten())
+    };
+    let map = waiting.ui.map;
+    let hears = if map && game.places.on { Hears::No } else { hears };
     let answer = game.screens.show(ui, k, &waiting.ui, ui.max_rect(), area, hears);
     let painted = &mut game.screens.painted;
     if let Some(live) = st.live.as_ref().filter(|_| game.transitions.active()) {
@@ -1485,6 +1688,10 @@ fn play(ui: &mut Ui, k: &Look, st: &mut State, game: &mut Game, area: &egui::Res
     {
         st.log.warn(warning);
     }
+    if map {
+        places::show(ui, k, st, game, area);
+    }
+    let Some(waiting) = &game.waiting else { return };
     match (answer, &waiting.interaction) {
         (Some(Answer::Act(action, value)), _) => game.answer(Reply::Act { action, value }),
         // These wait for a button.
@@ -1510,19 +1717,40 @@ pub struct Run {
     frames: u32,
     /// The input to give next, the last first, one a frame.
     next: Vec<egui::Event>,
-    /// Clicks to make in place of the answers, one after each picture.
-    /// The pointer only rests at one marked so.
-    clicks: Vec<(Pos2, bool)>,
+    /// What to do in place of the answers, one after each picture.
+    clicks: Vec<(Pos2, Hand)>,
     asked: bool,
     count: u32,
     over: bool,
+}
+
+/// What a scripted player's pointer does at a point: `--click X,Y` clicks,
+/// `rX,Y` only goes there, `cX,Y` presses, and `dX,Y` goes there and lets go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hand {
+    Click,
+    Rest,
+    Press,
+    LetGo,
+}
+
+impl Hand {
+    pub(crate) fn of(click: &crate::Click) -> (Pos2, Hand) {
+        let hand = match click {
+            c if c.right => Hand::Rest,
+            c if c.ctrl => Hand::Press,
+            c if c.double => Hand::LetGo,
+            _ => Hand::Click,
+        };
+        (click.at, hand)
+    }
 }
 
 /// Frames a changed picture gets to settle before it is taken.
 const SETTLE: u32 = 30;
 
 impl Run {
-    pub fn new(dir: std::path::PathBuf, begin: Begin, mut clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
+    pub fn new(dir: std::path::PathBuf, begin: Begin, mut clicks: Vec<(Pos2, Hand)>) -> std::io::Result<Run> {
         clicks.reverse();
         std::fs::create_dir_all(&dir)?;
         Ok(Run {
@@ -1539,7 +1767,7 @@ impl Run {
     }
 
     /// For a game that was started.
-    pub fn playing(dir: std::path::PathBuf, clicks: Vec<(Pos2, bool)>) -> std::io::Result<Run> {
+    pub fn playing(dir: std::path::PathBuf, clicks: Vec<(Pos2, Hand)>) -> std::io::Result<Run> {
         let mut run = Run::new(dir, Begin::Start, clicks)?;
         run.started = true;
         Ok(run)
@@ -1586,18 +1814,22 @@ impl Run {
                 return true;
             }
             let modifiers = Default::default();
-            if let Some((pos, rests)) = self.clicks.pop() {
-                if rests {
-                    self.next = vec![egui::Event::PointerMoved(pos)];
-                    return false;
-                }
+            if let Some((pos, hand)) = self.clicks.pop() {
                 let button = |pressed| egui::Event::PointerButton {
                     pos,
                     button: egui::PointerButton::Primary,
                     pressed,
                     modifiers,
                 };
-                self.next = vec![button(false), button(true), egui::Event::PointerMoved(pos)];
+                let there = egui::Event::PointerMoved(pos);
+                // The first place a pointer is at is no move to egui.
+                let beside = egui::Event::PointerMoved(pos + egui::Vec2::splat(1.0));
+                self.next = match hand {
+                    Hand::Click => vec![button(false), button(true), there],
+                    Hand::Rest => vec![there, beside],
+                    Hand::Press => vec![button(true), there],
+                    Hand::LetGo => vec![button(false), there],
+                };
                 return false;
             }
             // The last first.
@@ -1631,13 +1863,13 @@ impl Run {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::project::Project;
 
     /// A game on a scene with one object, whose story is a process that
     /// says nothing a story would: this test program, listing its tests.
-    fn game(st: &mut State) {
+    pub(crate) fn game(st: &mut State) {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--list", "--exact", "no such test"]);
         let story = RemoteStory::start(command).unwrap();
@@ -1672,6 +1904,23 @@ mod tests {
         assert_eq!((st.playback, st.clock), (Playback::Paused, 1.5));
         st.run(crate::state::Command::Undo);
         assert_eq!(st.doc.scene().objects(), Scene::new().objects());
+    }
+
+    #[test]
+    fn a_game_starts_without_the_weather_the_editor_shows() {
+        let mut st = state();
+        for (category, name) in crate::daytimes::Category::ALL
+            .into_iter()
+            .zip(["Dusk", "Rain", "Blackout"])
+        {
+            st.doc.times.pick(category, Some(name.to_owned()));
+        }
+        game(&mut st);
+        let picked =
+            |st: &State| crate::daytimes::Category::ALL.map(|c| st.doc.times.picked(c).unwrap_or_default().to_owned());
+        assert_eq!(picked(&st), ["", "", ""]);
+        stop(&mut st, true);
+        assert_eq!(picked(&st), ["Dusk", "Rain", "Blackout"]);
     }
 
     #[test]

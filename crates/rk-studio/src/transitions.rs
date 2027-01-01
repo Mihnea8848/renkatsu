@@ -105,13 +105,18 @@ impl Transitions {
         }
     }
 
-    /// The interaction they came with is over: that of the whole screen
-    /// ends with it.
-    pub fn next(&mut self) {
-        self.running.remove(&Layer::All);
+    /// Ends the one of `layer`.
+    pub fn end(&mut self, layer: Layer) {
+        self.running.remove(&layer);
         if self.running.is_empty() {
             self.clear();
         }
+    }
+
+    /// The interaction they came with is over: that of the whole screen
+    /// ends with it.
+    pub fn next(&mut self) {
+        self.end(Layer::All);
     }
 
     /// Time passes. While the scene is built they go on only as far as they

@@ -23,9 +23,10 @@ use egui::{
     Align, Color32, CornerRadius, FontFamily, FontId, Galley, Key, Modifiers, Painter, Pos2, Rect, Stroke, StrokeKind,
     TextureHandle, Vec2,
 };
-use rk_script::ui::{Color, KeyAction, Kind, Length, Node, Scrollbar, Style};
+use rk_script::ui::{Behind, Color, Fit, KeyAction, Kind, Length, Node, Over, Scrollbar, Style, Thing};
 use rk_script::Ui;
 
+use crate::pointing::Spots;
 use crate::Look;
 
 /// Seconds a button takes to change its look.
@@ -45,6 +46,7 @@ pub enum Answer {
 pub struct Screens {
     root: PathBuf,
     pictures: HashMap<String, (Option<u64>, Option<TextureHandle>)>,
+    plates: crate::plate::Plates,
     fonts: HashSet<String>,
     /// What was typed, by its input.
     typed: HashMap<Place, Typed>,
@@ -68,6 +70,58 @@ pub struct Screens {
     pub warnings: Vec<String>,
     /// The shapes of the last frame, for transitions.
     pub painted: Painted,
+    /// What the hotspots outline.
+    pub outlined: Vec<Outlined>,
+    /// What the hotspots of the next `show` lie over.
+    pub spots: Spots,
+    /// The places on a map, the topmost last.
+    pub pins: Vec<Pin>,
+    /// The place the developer moves, and how far, in the game's pixels.
+    pub carried: Option<(String, Vec2)>,
+}
+
+/// What a hotspot is on, with the colours of its outline and of what is laid
+/// over it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outlined {
+    pub thing: Thing,
+    pub line: Color,
+    /// The colour of the thin line around that one.
+    pub edge: Color,
+    pub fill: Color,
+    pub behind: Behind,
+}
+
+impl Outlined {
+    /// `t` tells how far it is from its idle look to that under the pointer.
+    fn at(over: &Over, t: f32) -> Option<Outlined> {
+        let clear = |other: Option<Color>| other.map_or([255, 255, 255, 0], |[r, g, b, _]| [r, g, b, 0]);
+        let mix = |from: Option<Color>, to: Option<Color>| {
+            let (from, to) = (from.unwrap_or(clear(to)), to.unwrap_or(clear(from)));
+            std::array::from_fn(|i| egui::lerp(f32::from(from[i])..=f32::from(to[i]), t).round() as u8)
+        };
+        let line: Color = mix(over.idle_highlight, over.highlight);
+        let fill: Color = mix(over.idle_highlight_fill, over.highlight_fill);
+        // It comes and goes with the line.
+        let [r, g, b, a] = over.highlight_edge.unwrap_or_default();
+        let edge = [r, g, b, (u16::from(a) * u16::from(line[3]) / 255) as u8];
+        (line[3] > 0 || fill[3] > 0).then(|| Outlined {
+            thing: over.thing.clone(),
+            line,
+            edge,
+            fill,
+            behind: over.highlight_behind,
+        })
+    }
+}
+
+/// A place on a map, as it was drawn.
+pub struct Pin {
+    pub name: String,
+    pub rect: Rect,
+    /// Its position, in the game's pixels.
+    pub at: Vec2,
+    place: Place,
 }
 
 /// A part of a screen: the number of the showing, and which part.
@@ -249,6 +303,23 @@ struct Hit {
     screen: String,
     /// It is in a screen under a modal one.
     under: bool,
+    over: Option<Pointed>,
+}
+
+/// How a hotspot is pointed at: by the shape of what it lies over, or by
+/// what it shows itself.
+struct Pointed {
+    on: bool,
+    parts: Vec<Rect>,
+}
+
+impl Hit {
+    fn has(&self, pos: Pos2) -> bool {
+        match &self.over {
+            Some(over) => over.on || over.parts.iter().any(|r| r.contains(pos)),
+            None => self.rect.contains(pos),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -297,6 +368,9 @@ struct Laid<'a> {
     style: &'a Style,
     size: Vec2,
     place: Place,
+    /// For a hotspot: where it is on the screen, and whether what it lies
+    /// over is under the pointer.
+    over: Option<(Vec2, bool)>,
     what: What<'a>,
 }
 
@@ -304,7 +378,8 @@ enum What<'a> {
     Nothing,
     Fill(Color),
     Text(Block),
-    Picture(egui::TextureId),
+    /// A texture, and the part of it that shows.
+    Picture(egui::TextureId, Rect),
     Frame {
         texture: egui::TextureId,
         natural: Vec2,
@@ -379,6 +454,9 @@ struct Layout<'a, 'k> {
     hover: bool,
     /// The line that appears letter by letter is in it.
     slow: bool,
+    spots: &'k Spots,
+    /// Where the screen is.
+    screen: Rect,
     marker: std::marker::PhantomData<&'a ()>,
 }
 
@@ -402,6 +480,14 @@ impl Painted {
             (from..to).for_each(|i| list.reset_shape(egui::layers::ShapeIdx(i)));
         });
     }
+}
+
+/// Points to a pixel of the game's own screen, where it shows in `rect`.
+pub fn unit(shown: &Ui, rect: Rect) -> f32 {
+    let side = |v: Vec2| (v.min_elem().max(1.0), v.max_elem().max(1.0));
+    let (short, long) = side(Vec2::from(shown.size));
+    let (across, along) = side(rect.size());
+    (across / short).min(along / long)
 }
 
 /// The numbers of viewports and inputs start here.
@@ -435,12 +521,11 @@ impl Screens {
         area: &egui::Response,
         hears: Hears,
     ) -> Option<Answer> {
+        let spots = std::mem::take(&mut self.spots);
         let ctx = ui.ctx().clone();
-        let side = |v: Vec2| (v.min_elem().max(1.0), v.max_elem().max(1.0));
-        let (short, long) = side(Vec2::from(shown.size));
-        let (across, along) = side(rect.size());
-        let unit = (across / short).min(along / long);
+        let unit = unit(shown, rect);
         let space = rect.size() / unit;
+        self.outlined.clear();
 
         // The game menu hides the game, but its line stays as it is.
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
@@ -448,6 +533,7 @@ impl Screens {
             reading.pass(dt);
         }
         let mut hits = Vec::new();
+        self.pins.clear();
         let mut slow = false;
         let layer = ui.layer_id();
         let drawn = || ctx.graphics_mut(|g| g.entry(layer).next_idx().0);
@@ -465,6 +551,8 @@ impl Screens {
                 scale: Vec2::splat(unit),
                 hover: false,
                 slow: false,
+                spots: &spots,
+                screen: rect,
                 marker: std::marker::PhantomData,
             };
             let laid = layout.children(&screen.children, space);
@@ -473,9 +561,11 @@ impl Screens {
                 hits.iter_mut().for_each(|h: &mut Hit| h.under = true);
             }
             let mut draw = Draw {
+                pins: &mut self.pins,
                 painter: ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())),
                 hits: &mut hits,
                 screen: &screen.name,
+                corner: rect.min,
                 blink: ctx.input(|i| i.time) % 1.0 < 0.6,
             };
             for (at, child) in &laid {
@@ -541,15 +631,19 @@ impl Screens {
             scale,
             hover: false,
             slow: false,
+            spots: &Spots::default(),
+            screen: Rect::NOTHING,
             marker: std::marker::PhantomData,
         };
         let laid = layout.node(node, space);
         let size = laid.size;
         let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("game picture"));
         let mut draw = Draw {
+            pins: &mut Vec::new(),
             painter: Painter::new(ctx.clone(), layer, Rect::EVERYTHING),
             hits: &mut Vec::new(),
             screen: "",
+            corner: Pos2::ZERO,
             blink: false,
         };
         draw.laid(&laid, Pos2::ZERO, scale);
@@ -669,9 +763,7 @@ impl Screens {
         let over = area.contains_pointer().then_some(pos).flatten();
         let at = |wanted: &dyn Fn(&Does) -> bool| {
             let pos = over?;
-            hits.iter()
-                .rev()
-                .find(|h| !h.under && h.rect.contains(pos) && wanted(&h.does))
+            hits.iter().rev().find(|h| !h.under && h.has(pos) && wanted(&h.does))
         };
         let pressing = |d: &Does| matches!(d, Does::Press { .. } | Does::Slide { .. } | Does::Scrollbar { .. });
         let on = at(&pressing);
@@ -938,7 +1030,11 @@ impl Screens {
                 return known.clone();
             }
         }
-        let loaded = image::open(self.root.join(file)).map(|image| {
+        let opened = match rk_script::gui::picture(file) {
+            Some(bytes) => image::load_from_memory(bytes),
+            None => image::open(self.root.join(file)),
+        };
+        let loaded = opened.map(|image| {
             let image = image.to_rgba8();
             let size = [image.width() as usize, image.height() as usize];
             let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
@@ -1101,6 +1197,23 @@ fn is_key(name: &str, (key, pressed): (Key, Modifiers)) -> bool {
     is && pressed.matches_logically(wanted)
 }
 
+/// All of a texture.
+const WHOLE: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+
+/// The size a picture takes in `space`. One that covers it shows less of
+/// `part`.
+fn fitted(fit: Fit, space: Vec2, part: &mut Rect) -> Vec2 {
+    let scale = space / part.size().max(Vec2::splat(1.0));
+    match fit {
+        Fit::Fill => space,
+        Fit::Contain => part.size() * scale.min_elem(),
+        Fit::Cover => {
+            *part = Rect::from_center_size(part.center(), space / scale.max_elem().max(f32::EPSILON));
+            space
+        }
+    }
+}
+
 /// Where a style places something of `size` in `space`.
 fn placed(style: &Style, size: Vec2, space: Vec2) -> Vec2 {
     let axis = |pos: Option<Length>, anchor: Option<Length>, offset: Option<f32>, size: f32, space: f32| {
@@ -1139,7 +1252,20 @@ impl<'a> Layout<'a, '_> {
             .iter()
             .map(|n| {
                 let laid = self.node(n, space);
-                (placed(laid.style, laid.size, space), laid)
+                let mut at = placed(laid.style, laid.size, space);
+                if let Some(name) = &n.pin {
+                    let carried = self.kept.carried.as_ref().filter(|c| c.0 == *name);
+                    let by = carried.map_or(Vec2::ZERO, |c| c.1);
+                    at += by;
+                    let pos = |l: Option<Length>, space: f32| l.unwrap_or_default().of(space);
+                    self.kept.pins.push(Pin {
+                        name: name.clone(),
+                        rect: Rect::NOTHING,
+                        at: Vec2::new(pos(n.style.xpos, space.x), pos(n.style.ypos, space.y)) + by,
+                        place: laid.place,
+                    });
+                }
+                (at, laid)
             })
             .collect()
     }
@@ -1167,7 +1293,8 @@ impl<'a> Layout<'a, '_> {
         let clicks = node.button.as_ref().is_some_and(|b| b.action.is_some());
         let place = (self.serial, self.next);
         if !clicks || self.hover {
-            return self.look(node, space);
+            let zoom = node.style.zoom.unwrap_or(1.0);
+            return self.zoomed(zoom, |s| s.look(node, space));
         }
         // A button, in both its looks while it changes from one to the
         // other.
@@ -1179,6 +1306,48 @@ impl<'a> Layout<'a, '_> {
             .is_some_and(|f| f.0 == place.0 && (place.1..end).contains(&f.1));
         let id = egui::Id::new("game button").with(place);
         let t = self.ctx.animate_bool_with_time(id, on, FADE);
+        let zoom = |style: Option<&Style>| style.and_then(|s| s.zoom).unwrap_or(1.0);
+        let zoom = egui::lerp(zoom(Some(&node.style))..=zoom(node.hover.as_deref()), t);
+        self.zoomed(zoom, |s| s.changing(node, space, place, t))
+    }
+
+    /// Lays something out larger or smaller, about its middle. It takes the
+    /// room it would without.
+    fn zoomed(&mut self, zoom: f32, lay: impl FnOnce(&mut Self) -> Laid<'a>) -> Laid<'a> {
+        let scale = self.scale;
+        self.scale = scale * zoom;
+        let laid = lay(self);
+        self.scale = scale;
+        if zoom == 1.0 {
+            return laid;
+        }
+        let place = laid.place;
+        let (style, size) = (laid.style, laid.size);
+        let grown = Laid {
+            style,
+            size: size * zoom,
+            place,
+            over: None,
+            what: What::Transform {
+                alpha: 1.0,
+                zoom: Vec2::splat(zoom),
+                child: Some(Box::new(laid)),
+            },
+        };
+        Laid {
+            style,
+            size,
+            place,
+            over: None,
+            what: What::Group(vec![(size * (1.0 - zoom) / 2.0, grown)]),
+        }
+    }
+
+    /// A button on its way to how it looks under the pointer. At
+    /// a `t` of 1 it is done.
+    fn changing(&mut self, node: &'a Node, space: Vec2, place: Place, t: f32) -> Laid<'a> {
+        let outlined = node.over.as_ref().and_then(|over| Outlined::at(over, t));
+        self.kept.outlined.extend(outlined);
         let (next, lasting) = (self.next, self.lasting);
         if t >= 1.0 {
             self.hover = true;
@@ -1208,11 +1377,21 @@ impl<'a> Layout<'a, '_> {
         };
         let place = (self.serial, self.next);
         self.next += 1;
+        if let Some(over) = &node.over {
+            return self.hotspot(node, style, place, &over.thing);
+        }
         let space = at_most(style, space);
         let least = at_least(style, space);
         let (size, what) = match &node.kind {
             Kind::Null => (least, What::Nothing),
             Kind::Solid { color } => (space.max(least), What::Fill(*color)),
+            Kind::Plate(plate) => {
+                let size = space.max(least);
+                let unit = self.scale * self.ctx.pixels_per_point();
+                let pixels = [size.x * unit.x, size.y * unit.y].map(|n| n.round().clamp(1.0, 4096.0) as usize);
+                let texture = self.kept.plates.get(&self.ctx, plate, pixels, unit.y);
+                (size, What::Picture(texture.id(), WHOLE))
+            }
             Kind::Text { text, slow } => {
                 let (size, mut what) = self.text(text, style, space, least);
                 if let (Some(speed), What::Text(block)) = (slow, &mut what) {
@@ -1221,9 +1400,16 @@ impl<'a> Layout<'a, '_> {
                 (size, what)
             }
             Kind::Icon { name } => self.icon(name, style, least),
-            Kind::Image { file, made } => match self.kept.picture(&self.ctx, file, *made) {
+            Kind::Image { file, made, crop, fit } => match self.kept.picture(&self.ctx, file, *made) {
                 Some(texture) => {
-                    let natural = texture.size_vec2();
+                    let whole = texture.size_vec2();
+                    let mut part = crop.map_or(Rect::from_min_size(Pos2::ZERO, whole), |[x, y, w, h]| {
+                        Rect::from_min_size(
+                            Pos2::new(x.of(whole.x), y.of(whole.y)),
+                            Vec2::new(w.of(whole.x), h.of(whole.y)),
+                        )
+                    });
+                    let natural = fit.map_or(part.size(), |_| space);
                     let fixed = |least: Option<Length>, most: Option<Length>, natural: f32, space: f32| match least {
                         Some(l) if least == most => l.of(space),
                         _ => natural,
@@ -1232,7 +1418,12 @@ impl<'a> Layout<'a, '_> {
                         fixed(style.xminimum, style.xmaximum, natural.x, space.x),
                         fixed(style.yminimum, style.ymaximum, natural.y, space.y),
                     );
-                    (size, What::Picture(texture.id()))
+                    let size = fit.map_or(size, |fit| fitted(fit, size, &mut part));
+                    let part = Rect::from_min_max(
+                        (part.min.to_vec2() / whole).to_pos2(),
+                        (part.max.to_vec2() / whole).to_pos2(),
+                    );
+                    (size, What::Picture(texture.id(), part))
                 }
                 None => (least, What::Nothing),
             },
@@ -1288,6 +1479,39 @@ impl<'a> Layout<'a, '_> {
             style,
             size,
             place,
+            over: None,
+            what,
+        }
+    }
+
+    /// A button as large as the thing it lies over. What is in it stays on
+    /// the screen, so that the player can always reach it.
+    fn hotspot(&mut self, node: &'a Node, style: &'a Style, place: Place, thing: &Thing) -> Laid<'a> {
+        let all = Rect::from_min_size(Pos2::ZERO, self.screen.size() / self.scale);
+        let found = self.spots.rect(thing).map(|r| {
+            Rect::from_min_size(
+                ((r.min - self.screen.min) / self.scale).to_pos2(),
+                r.size() / self.scale,
+            )
+        });
+        // Side by side at the foot of the screen, if they are nowhere.
+        let lost = |(i, of): (usize, usize)| {
+            let x = all.width() * (i as f32 + 0.5) / of as f32;
+            Rect::from_center_size(Pos2::new(x, all.height() * 0.9), Vec2::ZERO)
+        };
+        let rect = found.or(self.spots.lost(thing).map(lost)).unwrap_or(Rect::ZERO);
+        let (size, mut what) = self.window(node, style, rect.size(), rect.size());
+        if let What::Window(window) = &mut what {
+            for (at, child) in &mut window.children {
+                let most = (all.size() - child.size).max(Vec2::ZERO);
+                *at = (rect.min.to_vec2() + *at).clamp(Vec2::ZERO, most) - rect.min.to_vec2();
+            }
+        }
+        Laid {
+            style,
+            size,
+            place,
+            over: Some((rect.min.to_vec2(), self.spots.under(thing))),
             what,
         }
     }
@@ -1418,7 +1642,11 @@ impl<'a> Layout<'a, '_> {
         let padding = sides(style.padding, space);
         let both = |s: [f32; 4]| Vec2::new(s[0] + s[2], s[1] + s[3]);
         let around = both(margin) + both(padding);
-        let room = (space - around).max(Vec2::ZERO);
+        // What a hotspot shows may be larger than what it lies over.
+        let room = match node.over {
+            Some(_) => self.screen.size() / self.scale,
+            None => (space - around).max(Vec2::ZERO),
+        };
         let mut children = Vec::new();
         let mut content = Vec2::ZERO;
         if let Some((_, child)) = self.part(&style.child, room) {
@@ -1613,6 +1841,7 @@ impl<'a> Layout<'a, '_> {
                     style,
                     size: size_of,
                     place: number,
+                    over: None,
                     what,
                 },
             ));
@@ -1621,6 +1850,7 @@ impl<'a> Layout<'a, '_> {
             style,
             size: size + taken,
             place,
+            over: None,
             what: What::Viewport(Box::new(View {
                 rect: Rect::from_min_size(Pos2::ZERO, size),
                 scrolled,
@@ -1667,6 +1897,7 @@ impl<'a> Layout<'a, '_> {
             style,
             size,
             place,
+            over: None,
             what: What::Input {
                 caret: cursor.translate(block.offset),
                 block,
@@ -1682,7 +1913,12 @@ impl<'a> Layout<'a, '_> {
     }
 
     fn icon(&mut self, name: &str, style: &Style, least: Vec2) -> (Vec2, What<'a>) {
-        let Some(glyph) = symbol(name) else {
+        let found = match (rk_script::icons::letter(name), name.strip_suffix("-fill")) {
+            (Some(letter), _) => Some((letter.to_string(), crate::theme::ICONS_GAME)),
+            (_, Some(name)) => symbol(name).map(|s| (s.to_owned(), crate::theme::FILLED)),
+            _ => symbol(name).map(|s| (s.to_owned(), crate::theme::ICONS)),
+        };
+        let Some((glyph, family)) = found else {
             let warning = format!("There is no icon named {name}.");
             if self.kept.fonts.insert(warning.clone()) {
                 self.kept.warnings.push(warning);
@@ -1691,8 +1927,8 @@ impl<'a> Layout<'a, '_> {
         };
         let size = style.size.unwrap_or(22.0);
         let color = shade(style.color.unwrap_or([255; 4]));
-        let font = self.k.icons(size * self.scale.y);
-        let galley = self.ctx.fonts_mut(|f| f.layout_no_wrap(glyph.to_owned(), font, color));
+        let font = FontId::new(size * self.scale.y, FontFamily::Name(family.into()));
+        let galley = self.ctx.fonts_mut(|f| f.layout_no_wrap(glyph, font, color));
         // The picture in the middle of its square.
         let square = Vec2::splat(size).max(least);
         let block = Block {
@@ -1968,8 +2204,11 @@ fn hex(text: &str) -> Option<Color32> {
 /// Draws what is laid out, and notes what can be acted on.
 struct Draw<'d> {
     painter: Painter,
+    pins: &'d mut Vec<Pin>,
     hits: &'d mut Vec<Hit>,
     screen: &'d str,
+    /// Where the screen begins.
+    corner: Pos2,
     /// Whether a caret shows now.
     blink: bool,
 }
@@ -2002,12 +2241,17 @@ impl Draw<'_> {
             does,
             screen: self.screen.to_owned(),
             under: false,
+            over: None,
         });
     }
 
     fn laid(&mut self, laid: &Laid, at: Pos2, scale: Vec2) {
+        let at = laid.over.map_or(at, |(own, _)| self.corner + own * scale);
         let rect = Rect::from_min_size(at, laid.size * scale);
-        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        // A zoomed one comes twice, the second time as large as it shows.
+        if let Some(pin) = self.pins.iter_mut().find(|p| p.place == laid.place) {
+            pin.rect = rect;
+        }
         let within = |r: Rect| Rect::from_min_size(at + r.min.to_vec2() * scale, r.size() * scale);
         match &laid.what {
             What::Nothing => {}
@@ -2016,8 +2260,8 @@ impl Draw<'_> {
                     .rect_filled(rect, corners(laid.style, rect, scale), shade(*color));
             }
             What::Text(block) => self.block(block, laid.style, at, scale),
-            What::Picture(texture) => {
-                self.painter.image(*texture, rect, whole, Color32::WHITE);
+            What::Picture(texture, part) => {
+                self.painter.image(*texture, rect, *part, Color32::WHITE);
             }
             What::Frame {
                 texture,
@@ -2029,6 +2273,12 @@ impl Draw<'_> {
                 let inner = within(window.inner);
                 if let Some(button) = window.button {
                     self.button(laid.place, inner, button);
+                }
+                let own = |h: &&mut Hit| h.place == laid.place;
+                if let (Some((_, on)), Some(hit)) = (laid.over, self.hits.last_mut().filter(own)) {
+                    let part = |(at, child): &(Vec2, Laid)| within(Rect::from_min_size(at.to_pos2(), child.size));
+                    let parts = window.children.iter().map(part).collect();
+                    hit.over = Some(Pointed { on, parts });
                 }
                 match &window.over {
                     Some((t, over)) => {
@@ -2116,9 +2366,10 @@ impl Draw<'_> {
     fn window(&mut self, window: &Window, style: &Style, at: Pos2, scale: Vec2) {
         let inner = Rect::from_min_size(at + window.inner.min.to_vec2() * scale, window.inner.size() * scale);
         let corners = corners(style, inner, scale);
-        if let Some((x, y, color)) = style.shadow {
-            let shadow = inner.translate(Vec2::new(x, y) * scale);
-            self.painter.rect_filled(shadow, corners, shade(color));
+        if let Some((x, y, color, blur)) = style.shadow {
+            let under = inner.translate(Vec2::new(x, y) * scale);
+            self.painter
+                .add(RectShape::filled(under, corners, shade(color)).with_blur_width(blur * scale.y));
         }
         if let Some((offset, back)) = &window.back {
             let from = inner.min + *offset * scale;
@@ -2128,9 +2379,8 @@ impl Draw<'_> {
                 What::Fill(color) => {
                     self.painter.rect_filled(rect, corners, shade(*color));
                 }
-                What::Picture(texture) if corners != CornerRadius::ZERO => {
-                    let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                    let shape = RectShape::filled(rect, corners, Color32::WHITE).with_texture(*texture, whole);
+                What::Picture(texture, part) if corners != CornerRadius::ZERO => {
+                    let shape = RectShape::filled(rect, corners, Color32::WHITE).with_texture(*texture, *part);
                     self.painter.add(shape);
                 }
                 _ => self.laid(back, from, scale),
@@ -2152,25 +2402,12 @@ impl Draw<'_> {
         for (size, color, x, y) in &style.outlines {
             let middle = at + Vec2::new(*x, *y) * scale;
             let size = size * scale.y;
-            let around: &[(f32, f32)] = match size > 0.0 {
-                true => &[
-                    (-1.0, 0.0),
-                    (1.0, 0.0),
-                    (0.0, -1.0),
-                    (0.0, 1.0),
-                    (-0.7, -0.7),
-                    (0.7, -0.7),
-                    (-0.7, 0.7),
-                    (0.7, 0.7),
-                ],
-                false => &[(0.0, 0.0)],
-            };
-            for (dx, dy) in around {
-                self.painter.galley_with_override_text_color(
-                    middle + Vec2::new(*dx, *dy) * size,
-                    block.galley.clone(),
-                    shade(*color),
-                );
+            // A wide one needs more copies to have round corners.
+            let copies = if size > 3.0 { 16 } else { 8 };
+            let around = (0..copies).map(|i| Vec2::angled(std::f32::consts::TAU * i as f32 / copies as f32));
+            for way in around.take(if size > 0.0 { copies } else { 1 }) {
+                self.painter
+                    .galley_with_override_text_color(middle + way * size, block.galley.clone(), shade(*color));
             }
         }
         self.painter.galley(at, block.galley.clone(), Color32::WHITE);
@@ -2234,7 +2471,7 @@ symbols! {
     "fast-forward" FAST_FORWARD "fire" FIRE "flag" FLAG "floppy-disk" FLOPPY_DISK "flower" FLOWER
     "folder" FOLDER "folder-open" FOLDER_OPEN "game-controller" GAME_CONTROLLER "gear" GEAR
     "gear-six" GEAR_SIX "gift" GIFT "hand" HAND "heart" HEART "heart-break" HEART_BREAK "house" HOUSE
-    "image" IMAGE "info" INFO "key" KEY "leaf" LEAF "lightning" LIGHTNING "list" LIST "lock" LOCK
+    "image" IMAGE "image-broken" IMAGE_BROKEN "info" INFO "key" KEY "leaf" LEAF "lightning" LIGHTNING "list" LIST "lock" LOCK
     "lock-open" LOCK_OPEN "magnifying-glass" MAGNIFYING_GLASS "map-pin" MAP_PIN "map-trifold" MAP_TRIFOLD
     "minus" MINUS "moon" MOON "music-note" MUSIC_NOTE "pause" PAUSE "pencil" PENCIL "phone" PHONE "play" PLAY
     "play-circle" PLAY_CIRCLE "plus" PLUS "power" POWER "question" QUESTION "rewind" REWIND "scroll" SCROLL
@@ -2258,6 +2495,7 @@ mod tests {
         shown: Ui,
         size: Vec2,
         hears: Hears,
+        spots: Spots,
     }
 
     impl Game {
@@ -2285,6 +2523,7 @@ mod tests {
                 },
                 size: Vec2::new(1920.0, 1080.0),
                 hears: Hears::Yes,
+                spots: Spots::default(),
             }
         }
 
@@ -2298,6 +2537,7 @@ mod tests {
             let mut output = self.ctx.clone().run_ui(input, |ui| {
                 let rect = Rect::from_min_size(Pos2::ZERO, self.size);
                 let area = ui.interact(rect, ui.id().with("area"), egui::Sense::CLICK | egui::Sense::DRAG);
+                self.screens.spots = self.spots.clone();
                 answer = self.screens.show(ui, &self.k, &self.shown, rect, &area, self.hears);
             });
             output.textures_delta.clear();
@@ -2330,6 +2570,12 @@ mod tests {
             self.frame(vec![event(true), event(false)])
         }
 
+        /// Where the places of a map are, and their positions.
+        fn pins(&mut self) -> Vec<(Rect, Vec2)> {
+            self.frame(vec![]);
+            self.screens.pins.iter().map(|p| (p.rect, p.at)).collect()
+        }
+
         /// Where each of the screen's nodes is.
         fn rects(&mut self) -> Vec<Rect> {
             fn walk(laid: &Laid, at: Vec2, out: &mut Vec<Rect>) {
@@ -2352,6 +2598,8 @@ mod tests {
                 scale: Vec2::splat(1.0),
                 hover: false,
                 slow: false,
+                spots: &self.spots,
+                screen: Rect::from_min_size(Pos2::ZERO, self.size),
                 marker: std::marker::PhantomData,
             };
             let laid = layout.children(&self.shown.screens[0].children, self.size);
@@ -2422,6 +2670,139 @@ mod tests {
             game.frame(vec![]);
         }
         assert_eq!(game.ctx.animate_bool_with_time(id(0), true, FADE), 1.0);
+    }
+
+    #[test]
+    fn a_button_grows_about_its_middle_under_the_pointer() {
+        let mut button = block(200, 100, Some(1));
+        button.style.xpos = pixels(100);
+        button.style.ypos = pixels(100);
+        let mut hover = button.style.clone();
+        hover.zoom = Some(1.5);
+        button.hover = Some(hover);
+        let mut game = Game::new(vec![button]);
+        // 10 above it: only there once it has grown.
+        assert_eq!(game.click(200.0, 90.0), Some(Answer::GoOn));
+        assert_eq!(game.click(200.0, 150.0), Some(Answer::Act(1, None)));
+        for _ in 0..60 {
+            game.frame(vec![]);
+        }
+        assert_eq!(game.click(200.0, 90.0), Some(Answer::Act(1, None)));
+    }
+
+    #[test]
+    fn a_button_that_does_nothing_has_its_size_too() {
+        let mut button = block(200, 100, None);
+        button.style.zoom = Some(0.5);
+        button.children = vec![block(10, 10, None)];
+        let mut game = Game::new(vec![button]);
+        // The room it takes, itself, and what is in it.
+        let rects = game.rects();
+        assert_eq!(rects[0], rect(0.0, 0.0, 200.0, 100.0));
+        assert_eq!(rects[1], rect(50.0, 25.0, 100.0, 50.0));
+    }
+
+    #[test]
+    fn a_place_is_found_where_it_shows_and_follows_the_pointer() {
+        let mut place = block(200, 100, Some(1));
+        place.pin = Some("Lake".into());
+        place.style.zoom = Some(0.5);
+        (place.style.xpos, place.style.ypos) = (pixels(300), part(0.5));
+        (place.style.xanchor, place.style.yanchor) = (part(0.5), part(0.5));
+        let mut game = Game::new(vec![place]);
+        let half = game.size.y / 2.0;
+        assert_eq!(
+            game.pins(),
+            [(rect(250.0, half - 25.0, 100.0, 50.0), Vec2::new(300.0, half))]
+        );
+        game.screens.carried = Some(("Lake".into(), Vec2::new(-40.0, 10.0)));
+        assert_eq!(
+            game.pins(),
+            [(rect(210.0, half - 15.0, 100.0, 50.0), Vec2::new(260.0, half + 10.0))]
+        );
+    }
+
+    #[test]
+    fn every_icon_has_its_picture() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts());
+        ctx.begin_pass(egui::RawInput::default());
+        let font = FontId::new(20.0, FontFamily::Name(crate::theme::ICONS_GAME.into()));
+        for name in rk_script::icons::icons() {
+            assert!(symbol(name).is_none(), "{name} is an icon of the interface too");
+            let letter = rk_script::icons::letter(name).unwrap();
+            assert!(ctx.fonts_mut(|f| f.has_glyph(&font, letter)), "{name}");
+        }
+        ctx.end_pass().textures_delta.clear();
+    }
+
+    #[test]
+    fn a_picture_fits_its_space() {
+        let fitted = |fit| {
+            let mut part = rect(0.0, 0.0, 400.0, 200.0);
+            (super::fitted(fit, Vec2::new(100.0, 100.0), &mut part), part)
+        };
+        let all = rect(0.0, 0.0, 400.0, 200.0);
+        assert_eq!(fitted(Fit::Contain), (Vec2::new(100.0, 50.0), all));
+        assert_eq!(
+            fitted(Fit::Cover),
+            (Vec2::new(100.0, 100.0), rect(100.0, 0.0, 200.0, 200.0))
+        );
+        assert_eq!(fitted(Fit::Fill), (Vec2::new(100.0, 100.0), all));
+    }
+
+    #[test]
+    fn a_hotspot_lies_over_its_thing_and_is_pointed_at_by_its_shape() {
+        let thing = |name: &str| Thing::Name(name.to_owned());
+        let hotspot = |name: &str, action| {
+            let mut mark = block(60, 60, None);
+            mark.style.xpos = part(0.5);
+            mark.style.xanchor = part(0.5);
+            mark.style.yanchor = part(1.0);
+            Node {
+                over: Some(rk_script::ui::Over {
+                    thing: thing(name),
+                    highlight: Some([255, 0, 0, 255]),
+                    idle_highlight: (name == "Desk").then_some([0, 0, 255, 255]),
+                    highlight_fill: Some([255, 255, 255, 100]),
+                    idle_highlight_fill: None,
+                    highlight_edge: None,
+                    highlight_behind: Behind::Hidden,
+                }),
+                children: vec![mark],
+                ..block(0, 0, Some(action))
+            }
+        };
+        let mut game = Game::new(vec![hotspot("Door", 1), hotspot("Desk", 2), hotspot("Gone", 3)]);
+        let found = [
+            (thing("Door"), Some(rect(400.0, 300.0, 200.0, 400.0))),
+            (thing("Desk"), Some(rect(1000.0, 20.0, 100.0, 100.0))),
+            (thing("Gone"), None),
+        ];
+        game.spots = Spots::of(found.to_vec(), None);
+        // In its box, but not on it.
+        assert_eq!(game.click(450.0, 600.0), Some(Answer::GoOn));
+        let outlined = |thing: Thing, line, fill| Outlined {
+            thing,
+            line,
+            edge: [0; 4],
+            fill,
+            behind: Behind::Hidden,
+        };
+        let idle = outlined(thing("Desk"), [0, 0, 255, 255], [255, 255, 255, 0]);
+        assert_eq!(game.screens.outlined, std::slice::from_ref(&idle));
+        // On its mark, over its top. That of the desk stays on the screen.
+        assert_eq!(game.click(500.0, 260.0), Some(Answer::Act(1, None)));
+        assert_eq!(game.click(1050.0, 30.0), Some(Answer::Act(2, None)));
+        // One that is nowhere is at the foot of the screen.
+        assert_eq!(game.click(960.0, 950.0), Some(Answer::Act(3, None)));
+        game.spots = Spots::of(found.to_vec(), Some(thing("Door")));
+        assert_eq!(game.click(450.0, 600.0), Some(Answer::Act(1, None)));
+        for _ in 0..60 {
+            game.frame(vec![]);
+        }
+        let door = outlined(thing("Door"), [255, 0, 0, 255], [255, 255, 255, 100]);
+        assert_eq!(game.screens.outlined, [door, idle]);
     }
 
     #[test]
@@ -2734,6 +3115,8 @@ mod tests {
                 scale: Vec2::splat(1.0),
                 hover: false,
                 slow: false,
+                spots: &Spots::default(),
+                screen: Rect::NOTHING,
                 marker: std::marker::PhantomData,
             };
             match layout.text("one\ntwo", &style, Vec2::splat(500.0), Vec2::ZERO).1 {

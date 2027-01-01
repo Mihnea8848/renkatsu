@@ -145,6 +145,43 @@ impl Beautify {
         }
     }
 
+    /// A part of the way, 0 to 1, from this to `to`. `None` with another tone
+    /// curve or colour table. What else differs is the scene's: its bloom
+    /// and its vignette.
+    pub fn toward(&self, to: &Self, part: f32) -> Option<Self> {
+        let same_table = match (&self.lut, &to.lut) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if self.tone != to.tone || !same_table {
+            return None;
+        }
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        // Rings at 0 darken the corners still. One side without a vignette
+        // has the other's, without its colour.
+        let vignette = |own: &Self, other: &Self| {
+            let (b, alpha) = if own.vignetted() {
+                (own, own.vignette_color[3])
+            } else {
+                (other, 0.0)
+            };
+            let [red, green, blue, _] = b.vignette_color;
+            let rings = [b.vignette_outer, b.vignette_inner, b.vignette_fade];
+            (rings, [red, green, blue, alpha])
+        };
+        let ((from, from_color), (rings, color)) = (vignette(self, to), vignette(to, self));
+        Some(Self {
+            bloom_intensity: mix(self.bloom_intensity, to.bloom_intensity),
+            bloom_threshold: mix(self.bloom_threshold, to.bloom_threshold),
+            bloom_spread: mix(self.bloom_spread, to.bloom_spread),
+            vignette_outer: mix(from[0], rings[0]),
+            vignette_inner: mix(from[1], rings[1]),
+            vignette_fade: mix(from[2], rings[2]),
+            vignette_color: std::array::from_fn(|i| mix(from_color[i], color[i])),
+            ..to.clone()
+        })
+    }
+
     fn vignetted(&self) -> bool {
         self.vignette_outer > 0.0 || self.vignette_inner > 0.0 || self.vignette_fade > 0.0
     }
@@ -596,5 +633,23 @@ mod tests {
         near(u.bloom2[2], 0.5);
         assert_eq!(u.tone[3], 0.0);
         assert_eq!(uniform(&Beautify::maker(), 0.01, 1000.0, false).vignette2[3], 0.0);
+    }
+
+    #[test]
+    fn the_finish_passes_into_another() {
+        let plain = Beautify::maker();
+        let dark = Beautify {
+            bloom_intensity: 2.1,
+            vignette_outer: 0.4,
+            vignette_inner: 1.0,
+            ..Beautify::maker()
+        };
+        let half = plain.toward(&dark, 0.5).unwrap();
+        assert!((half.bloom_intensity - 1.6).abs() < 1e-6);
+        // The vignette comes by its colour, with its rings where they stay.
+        assert_eq!((half.vignette_outer, half.vignette_inner), (0.4, 1.0));
+        assert_eq!(half.vignette_color[3], 0.5);
+        assert_eq!(dark.toward(&plain, 1.0).unwrap().vignette_color[3], 0.0);
+        assert!(plain.toward(&Beautify::classroom(None), 0.5).is_none());
     }
 }
